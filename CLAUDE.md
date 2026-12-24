@@ -40,6 +40,7 @@ branch `web`**.
 | `cargo test -p spacing-render -p spacing-audio -p spacing-app --release` | Desenho, som e app                |
 | `cargo clippy --release`                       | Precisa passar limpo antes de commitar            |
 | `cargo run --release -p spacing-app`           | Roda no computador (winit)                         |
+| `./build-android.sh -PspacingVersionCode=N`     | Gera o APK aqui mesmo (N maior ou igual ao da última execução do Actions) |
 | `spacing --telas <pasta>`                      | Capturas de cada tela de menu (1688×780)           |
 | `spacing --captura <pasta> [lua\|marte] [semente]` | Captura do mundo sem janela                    |
 | `spacing --roteiro <pasta>`                    | Jogo jogado por script (70 etapas)                 |
@@ -47,7 +48,7 @@ branch `web`**.
 
 O som usa o ALSA no Linux: instale `libasound2-dev` (`sudo apt-get install libasound2-dev`) para compilar no computador. Sem GPU aqui: para capturar, aponte `VK_ICD_FILENAMES` para o SwiftShader do Chromium do Playwright
 (`/opt/pw-browsers/chromium-*/chrome-linux64/vk_swiftshader_icd.json`). Antes de enviar, **compile para o Android**
-(`cargo ndk`; o APK já quebrou por módulo de captura fora de `#[cfg(not(target_os = "android"))]`; ver `native/README.md`).
+(`./build-android.sh`; o SDK fica em `/opt/android-sdk`; mande o APK no chat, o dono prefere a esperar o GitHub; o APK já quebrou por módulo de captura fora de `#[cfg(not(target_os = "android"))]`; ver `native/README.md`).
 
 ## Mapa rápido do nativo ([native/README.md](native/README.md))
 
