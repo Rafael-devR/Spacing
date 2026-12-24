@@ -6,10 +6,14 @@
 
 ## O projeto em uma frase
 
-> **⏸ PROJETO PAUSADO TEMPORARIAMENTE (2026-11-19).** O celular do dono está com a tela quebrada e não há como testar. **Não comece
-> etapa nova** até o dono avisar que voltou. Ao retomar: instalar o APK do GitHub Actions, rodar **Pausa → Teste de desempenho**,
-> conferir som e vibração, e então seguir com Windows, ícone e versão do M6.
-
+> **▶ Retomado em 2026-12-24.** O que está abaixo é histórico de novembro. Mudou desde então:
+>
+> - **Interface refeita do zero** (título, HUD, pausa, configurações, controles, mochila, estações, energia, mapa): ver
+>   [design/INTERFACE_NATIVA.md](design/INTERFACE_NATIVA.md). As partes do M5 e da "Direção de interface" abaixo não valem mais.
+> - **Som e vibração testados pelo dono** no celular.
+> - **Bibliotecas:** o egui 0.38 ainda usa o wgpu 30, então o wgpu 31 não encaixa; a 0.38 não traz nada de que a interface precise.
+>   Ficou tudo como está.
+> - **Continuações possíveis:** direção de arte e gráficos do mundo (o dono quer melhorar), ícone do app, versão, Windows.
 
 Spacing: jogo de exploração espacial em mundo de blocos (astronauta numa Lua, depois Marte; minera, constrói, fabrica,
 sobrevive). O dono decidiu (2026-11-14) **portar para Rust nativo** (Android primeiro, Windows depois), pelo produto e pela pilha,

@@ -108,6 +108,7 @@ impl Run {
                 pos: self.game.player.pos,
                 chunks: self.game.world.chunk_count(),
                 show_stats: false,
+                teste: false,
                 bench: Vec::new(),
                 game: &self.game,
             };

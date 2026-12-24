@@ -47,9 +47,9 @@ com o Chromium do Playwright; o tempo do quadro dali não vale para o celular.
 ./target/release/spacing --telas /tmp/telas
 ```
 
-Grava uma captura de cada tela de menu no tamanho de um celular deitado (844×390 pontos, densidade 2): `titulo.png`,
-`titulo-sem-salvo.png`, `config.png`, `pausa.png`, `controles.png`, `carregando.png`. O desenho fica em `spacing-app/src/telas.rs`
-(segue o canvas aprovado pelo dono, `docs/design/INTERFACE_NATIVA.md`); as configurações, em `spacing-app/src/prefs.rs`.
+Grava uma captura de cada tela de menu no tamanho de um celular deitado (844×390 pontos, densidade 2), mais a energia, o mapa e o
+HUD em perigo. O desenho fica em `spacing-app/src/telas.rs` e `estilo.rs` (`docs/design/INTERFACE_NATIVA.md`); as configurações, em
+`spacing-app/src/prefs.rs`.
 
 ### Roteiro jogado (o `play.mjs` do nativo)
 
@@ -93,12 +93,13 @@ O APK de teste sai do GitHub Actions (`.github/workflows/native-apk.yml`), artef
 
 ## Controles
 
-- **Celular:** joystick na metade esquerda (aparece onde o dedo toca), PULAR embaixo à direita, `<` `>` giram a câmera,
-  `+` `-` (segurar) aproximam e afastam, `i` liga e desliga o medidor, `M` troca Lua e Marte, `V` liga e desliga o vsync (por padrão o FPS é **sem limite**, para ver quanto o aparelho aguenta; o medidor mostra o modo), `*` solta um meteoro, `B` mede o custo de cada efeito (fique parado; aperte de novo para fechar o resultado), `||` abre o menu (salvar, novo jogo), `MAPA` abre o mapa do tablet (precisa do Mapa, fabricado na bancada).
-- **Minerar e construir (celular):** segure o dedo na metade direita da tela: a mira fica acima do dedo e o anel mostra o
-  progresso. Longe demais, o astronauta anda até o alvo. `CONSTR.` liga o modo construir: um toque rápido coloca o item
-  selecionado na face mirada. A barra de itens fica embaixo; toque num espaço para escolher.
-- **Computador:** WASD ou setas, espaço pula, Q e E giram, roda do mouse dá zoom, Tab ou F3 liga o medidor, M troca o planeta, V liga/desliga o vsync, T solta um meteoro, B mede os efeitos, Esc ou P abre o menu (Esc também fecha a tela aberta), N abre o mapa. Mouse: segurar o botão esquerdo minera, o direito constrói, 1 a 8 escolhem o espaço da barra, C liga o modo construir.
+- **Celular:** joystick na metade esquerda (aparece onde o dedo toca). À direita, o pulo e, em volta dele, girar a câmera e o modo
+  construir; em cima, pausa, mochila e mapa (só depois de fabricado); mais e menos aproximam e afastam.
+- **Minerar e construir (celular):** segure o dedo na metade direita da tela: a mira fica acima do dedo e o anel mostra o progresso.
+  Longe demais, o astronauta anda até o alvo. Com o modo construir ligado, um toque rápido coloca o item escolhido na face mirada.
+- **Modo de teste (Configurações):** medidor de FPS e os botões `i` (detalhes), `M` (troca o planeta), `V` (vsync), `*` (meteoro) e `B`
+  (custo dos efeitos).
+- **Computador:** WASD ou setas, espaço pula, Q e E giram, roda do mouse dá zoom, Tab ou I abre a mochila, Esc ou P abre o menu (Esc também fecha a tela aberta), N abre o mapa. Mouse: segurar o botão esquerdo minera, o direito constrói, 1 a 8 escolhem o espaço da barra, C liga o modo construir. No modo de teste: F3, M, V, T e B.
 
 ## Comparar com o jogo web
 

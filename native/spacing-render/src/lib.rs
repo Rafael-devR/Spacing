@@ -58,6 +58,7 @@ struct Globals {
     lamp: [f32; 4],
     point: [f32; 4],
     point_col: [f32; 4],
+    earth: [f32; 4],
 }
 
 #[repr(C)]
@@ -227,6 +228,17 @@ pub struct PartDraw {
 pub struct MeshId(pub usize);
 
 /// O que mostrar neste quadro.
+/// A luz de uma tomada de cinema (o fundo do título): céu preto, sombra funda e a Terra no céu.
+#[derive(Clone, Copy, Debug)]
+pub struct Cine {
+    /// cor do céu (linear)
+    pub ceu: [f32; 3],
+    /// quanto da luz de preenchimento fica (1 = a do jogo)
+    pub preenche: f32,
+    /// a Terra: direção e raio aparente (rad)
+    pub terra: Option<(Vec3, f32)>,
+}
+
 pub struct Frame<'a> {
     pub eye: Vec3,
     pub target: Vec3,
@@ -252,6 +264,8 @@ pub struct Frame<'a> {
     pub shocks: &'a [([f32; 4], [f32; 4])],
     /// dentro da base (ADR 0006): o mundo de fora (chunks) não é desenhado e a luz é a de dentro
     pub indoor: bool,
+    /// tomada de cinema (só o título)
+    pub cine: Option<Cine>,
 }
 
 /// números do quadro (para o medidor na tela)
@@ -1230,11 +1244,23 @@ impl Renderer {
         let lt = if f.indoor { &indoor_light } else { &self.light };
         let st = if f.indoor { 0.0 } else { f.storm.clamp(0.0, 1.0) };
         let mixc = |a: [f32; 3], b: [f32; 3]| [a[0] + (b[0] - a[0]) * st, a[1] + (b[1] - a[1]) * st, a[2] + (b[2] - a[2]) * st];
-        let (bg_top, bg_bot, mist) = (mixc(lt.bg_top, lt.storm[0]), mixc(lt.bg_bot, lt.storm[1]), mixc(lt.mist, lt.storm[2]));
-        let hk = 1.0 - STORM_LOOK.hemi_drop as f32 * st;
+        let (mut bg_top, mut bg_bot, mist) = (mixc(lt.bg_top, lt.storm[0]), mixc(lt.bg_bot, lt.storm[1]), mixc(lt.mist, lt.storm[2]));
+        let mut hk = 1.0 - STORM_LOOK.hemi_drop as f32 * st;
         let sk = 1.0 - STORM_LOOK.sun_drop as f32 * st;
         let fwd = (f.target - f.eye).normalize();
         let sd = SUN_OFFSET.normalize();
+        let mut earth = [0.0f32; 4];
+        if let Some(c) = &f.cine {
+            (bg_top, bg_bot) = (c.ceu, c.ceu);
+            hk *= c.preenche;
+            if let Some((dir, raio)) = c.terra {
+                let q = vp * (f.eye + dir.normalize() * 200.0).extend(1.0);
+                if q.w > 0.0 {
+                    let r = raio.tan() / (f.fov_deg.to_radians() * 0.5).tan() * sh as f32 * 0.5;
+                    earth = [(q.x / q.w * 0.5 + 0.5) * sw as f32, (0.5 - q.y / q.w * 0.5) * sh as f32, r, 1.0];
+                }
+            }
+        }
         let shadow_on = if self.shadows { 1.0 } else { 0.0 };
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
@@ -1253,6 +1279,7 @@ impl Renderer {
             lamp: f.lamp.to_array(),
             point: f.point.map(|p| [p.0.x, p.0.y, p.0.z, p.1]).unwrap_or([0.0; 4]),
             point_col: f.point.map(|p| [p.2[0], p.2[1], p.2[2], 0.0]).unwrap_or([0.0; 4]),
+            earth,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         self.queue.write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&svp.to_cols_array_2d()));

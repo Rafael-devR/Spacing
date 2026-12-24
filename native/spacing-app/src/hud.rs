@@ -1,14 +1,16 @@
-//! HUD mínimo do M2, desenhado com o egui: botões de toque, joystick, e o medidor (FPS, tempo do quadro, chamadas de
-//! desenho, triângulos, chunks) para comparar com o jogo web na mesma semente.
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+//! O HUD (docs/design/INTERFACE_NATIVA.md): telemetria do traje e objetivo em cima à esquerda, a barra de itens embaixo, os botões
+//! do polegar à direita e os avisos como legendas de filme. Tudo sobre véus em degradê, sem painel. No modo de teste entram o
+//! medidor (FPS, chamadas, triângulos, chunks) e os botões de diagnóstico.
+use egui::{Align2, Color32, Pos2, Rect, Stroke, Vec2};
 use glam::Vec3;
 use spacing_core::interaction::{AimState, Target};
+use spacing_core::rules::data::Output;
+use spacing_core::rules::{RecipeId, StationId};
 use spacing_render::FrameStats;
 
 use crate::controls::{Button, Controls};
+use crate::estilo::{self, espacado, tinta, txt, veu, Glifo, Voz, ACENTO, AVISO, NEGRO, PERIGO, PRONTO, TINTA};
 use crate::game::{Game, Screen};
-use spacing_core::rules::data::Output;
-use spacing_core::rules::{rules, RecipeId, StationId};
 
 /// o que o jogador apertou numa tela (o jogo aplica depois do quadro da interface)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,44 +33,6 @@ pub fn output_name(o: Output) -> String {
         Output::Equip { equip } => equip.data().name.clone(),
         Output::Station { station } => station.data().name.clone(),
     }
-}
-
-/// O console: energia da base (porte simplificado do PowerPanel.ts).
-fn power_screen(ui: &mut egui::Ui, g: &Game) {
-    let p = &g.power;
-    let accent = Color32::from_rgb(127, 231, 255);
-    ui.heading(egui::RichText::new("Energia da base").color(accent).strong());
-    ui.label(egui::RichText::new("Nada vem do nada: a eletricidade vem do sol e fica na bateria.").weak());
-    ui.separator();
-    ui.label(format!("Sol chegando: {:.0}%", p.sun * 100.0));
-    ui.label(format!("Gerando: {:.2} kW (telhado {:.2} kW)", p.generation, p.roof_kw()));
-    ui.label(format!("Pedido: {:.2} kW", p.demand));
-    ui.add(egui::ProgressBar::new((p.battery / p.capacity()) as f32).text(format!("Bateria {:.0} de {:.0} kJ", p.battery, p.capacity())));
-    if p.satisfaction < 1.0 {
-        ui.label(egui::RichText::new(format!("Energia faltando: as máquinas andam a {:.0}%", p.satisfaction * 100.0)).color(Color32::from_rgb(255, 180, 90)));
-    }
-    ui.separator();
-    for l in &p.last_loads {
-        let name = match l.id.as_str() {
-            "life" => "Suporte de vida".to_string(),
-            "suit" => "Recarga do traje".to_string(),
-            id => StationId::parse(id).map_or(id.to_string(), |s| s.data().name.clone()),
-        };
-        ui.label(format!("{name}: {:.2} kW", l.kw));
-    }
-    ui.separator();
-    if p.panels.is_empty() {
-        ui.label(egui::RichText::new("Sem painéis no chão. Painéis solares são fabricados na bancada.").weak());
-    }
-    for q in &p.panels {
-        let st = if !q.linked {
-            "longe demais do cabo".to_string()
-        } else {
-            format!("{:.2} kW ({:.0}% de luz)", q.kw, q.light * 100.0)
-        };
-        ui.label(format!("Painel em {}, {}: {st}", q.x, q.z));
-    }
-    let _ = rules();
 }
 
 /// média de FPS e pior quadro a cada meio segundo
@@ -112,381 +76,467 @@ pub struct HudInfo<'a> {
     pub pos: [f64; 3],
     pub chunks: usize,
     pub show_stats: bool,
+    /// modo de teste ligado: o medidor aparece
+    pub teste: bool,
     /// teste de efeitos: o que está medindo agora, ou o resultado
     pub bench: Vec<String>,
     pub game: &'a Game,
 }
 
-/// Medidores do traje, barra de itens, mira, contorno do alvo, avisos e o cartão de morte (Hud.ts, SurvivalDirector).
-fn draw_play(painter: &egui::Painter, c: &Controls, g: &Game, ppp: f32, ink: Color32, glass: Color32) {
-    let pt = |x: f32, y: f32| Pos2::new(x / ppp, y / ppp);
-    // contorno do alvo e do bloco a colocar: a caixa projetada na tela
-    let project = |p: Vec3| {
-        let q = g.view_proj * p.extend(1.0);
-        (q.w > 0.0).then(|| Pos2::new((q.x / q.w * 0.5 + 0.5) * g.screen.0 / ppp, (0.5 - q.y / q.w * 0.5) * g.screen.1 / ppp))
-    };
-    let cube = |ctr: [f64; 3], size: f32, color: Color32| {
-        let h = size * 0.5;
-        let c = Vec3::new(ctr[0] as f32, ctr[1] as f32, ctr[2] as f32);
-        let corner = |i: usize| c + Vec3::new(if i & 1 == 0 { -h } else { h }, if i & 2 == 0 { -h } else { h }, if i & 4 == 0 { -h } else { h });
-        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-            if let (Some(p), Some(q)) = (project(corner(a)), project(corner(b))) {
-                painter.line_segment([p, q], Stroke::new(1.6, color));
-            }
-        }
-    };
-    let it = &g.interaction;
-    if let Some(t) = &it.target {
-        let reach = spacing_core::interaction::in_reach(&g.player, t);
-        let weak = it.aim == Some(AimState::Hard);
-        let col = if !reach || (weak && !it.build_mode) {
-            Color32::from_rgb(255, 143, 122)
-        } else if it.build_mode {
-            Color32::from_rgb(127, 231, 255)
-        } else {
-            Color32::WHITE
-        };
-        cube(t.center(), t.size() as f32, col);
-        if let (Target::Block(h), true, true) = (t, reach, it.build_mode) {
-            if g.inv.selected_block_item().is_some() {
-                let p = [(h.x + h.normal[0]) as f64 + 0.5, (h.y + h.normal[1]) as f64 + 0.5, (h.z + h.normal[2]) as f64 + 0.5];
-                cube(p, 1.0, Color32::from_rgba_unmultiplied(127, 231, 255, 150));
-            }
-        }
+/// o que as peças do HUD precisam para se desenhar
+struct Quadro<'a> {
+    p: &'a egui::Painter,
+    c: &'a Controls,
+    g: &'a Game,
+    ppp: f32,
+    tela: Rect,
+    /// tempo da interface (s), para o que pisca
+    t: f64,
+}
+
+/// margem da telemetria (pontos)
+const MX: f32 = 28.0;
+const MY: f32 = 20.0;
+
+impl Quadro<'_> {
+    fn pt(&self, x: f32, y: f32) -> Pos2 {
+        Pos2::new(x / self.ppp, y / self.ppp)
     }
-    // mira acima do dedo, com o anel de progresso
-    if let Some((p, holding)) = g.pointer {
-        if p.touch && holding && !it.build_mode {
-            let col = match it.aim {
-                Some(AimState::Ok) => Color32::WHITE,
-                Some(AimState::Far) => Color32::from_rgb(255, 214, 120),
-                Some(AimState::Hard) => Color32::from_rgb(255, 120, 100),
-                _ => Color32::from_white_alpha(140),
+
+    fn projeta(&self, p: Vec3) -> Option<Pos2> {
+        let q = self.g.view_proj * p.extend(1.0);
+        (q.w > 0.0).then(|| Pos2::new((q.x / q.w * 0.5 + 0.5) * self.tela.width(), (0.5 - q.y / q.w * 0.5) * self.tela.height()))
+    }
+
+    /// as bordas do quadro escurecem para a tinta branca ler sobre o chão claro
+    fn veus(&self) {
+        use egui::Direction as D;
+        let (r, w, h) = (self.tela, self.tela.width(), self.tela.height());
+        estilo::sombra(self.p, Rect::from_min_size(r.min, Vec2::new(w, h * 0.3)), 0.45, D::TopDown);
+        estilo::sombra_de_canto(self.p, Rect::from_min_size(r.min, Vec2::new(w * 0.62, h * 0.72)), 0.86);
+        estilo::sombra(self.p, Rect::from_min_max(Pos2::new(0.0, h * 0.72), r.max), 0.5, D::BottomUp);
+    }
+
+    /// contorno do alvo e do bloco a colocar, e a mira acima do dedo com o anel de progresso
+    fn mira(&self) {
+        let p = self.p;
+        let cubo = |ctr: [f64; 3], size: f32, cor: Color32| {
+            let h = size * 0.5;
+            let c = Vec3::new(ctr[0] as f32, ctr[1] as f32, ctr[2] as f32);
+            let canto = |i: usize| c + Vec3::new(if i & 1 == 0 { -h } else { h }, if i & 2 == 0 { -h } else { h }, if i & 4 == 0 { -h } else { h });
+            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+                if let (Some(a), Some(b)) = (self.projeta(canto(a)), self.projeta(canto(b))) {
+                    p.line_segment([a, b], Stroke::new(3.0, veu(0.35)));
+                    p.line_segment([a, b], Stroke::new(1.4, cor));
+                }
+            }
+        };
+        let it = &self.g.interaction;
+        if let Some(t) = &it.target {
+            let alcanca = spacing_core::interaction::in_reach(&self.g.player, t);
+            let duro = it.aim == Some(AimState::Hard);
+            let cor = if !alcanca {
+                tinta(0.5)
+            } else if duro && !it.build_mode {
+                PERIGO
+            } else {
+                TINTA
             };
-            painter.line_segment([pt(p.fx, p.fy), pt(p.x, p.y)], Stroke::new(1.0, Color32::from_white_alpha(60)));
-            painter.circle_stroke(pt(p.x, p.y), 9.0, Stroke::new(2.0, col));
-            painter.circle_filled(pt(p.x, p.y), 1.8, col);
+            cubo(t.center(), t.size() as f32, cor);
+            if let (Target::Block(h), true, true) = (t, alcanca, it.build_mode) {
+                if self.g.inv.selected_block_item().is_some() {
+                    let q = [(h.x + h.normal[0]) as f64 + 0.5, (h.y + h.normal[1]) as f64 + 0.5, (h.z + h.normal[2]) as f64 + 0.5];
+                    cubo(q, 1.0, ACENTO);
+                }
+            }
+        }
+        let Some((m, segurando)) = self.g.pointer else { return };
+        let ctr = self.pt(m.x, m.y);
+        if m.touch && segurando && !it.build_mode {
+            let cor = match it.aim {
+                Some(AimState::Ok) => TINTA,
+                Some(AimState::Far) => AVISO,
+                Some(AimState::Hard) => PERIGO,
+                _ => tinta(0.55),
+            };
+            p.circle_filled(ctr, 20.0, veu(0.3));
+            for k in 0..4 {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                p.line_segment([ctr + Vec2::new(c, s) * 5.0, ctr + Vec2::new(c, s) * 11.0], Stroke::new(1.6, cor));
+            }
         }
         if let Some(f) = it.progress {
-            let ctr = pt(p.x, p.y);
-            let n = 32;
-            let pts: Vec<Pos2> = (0..=((n as f64 * f) as usize)).map(|i| {
-                let a = -std::f32::consts::FRAC_PI_2 + i as f32 / n as f32 * std::f32::consts::TAU;
-                ctr + Vec2::new(a.cos(), a.sin()) * 16.0
-            }).collect();
-            painter.circle_stroke(ctr, 16.0, Stroke::new(3.0, Color32::from_black_alpha(90)));
-            painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(255, 196, 90))));
+            let n = 48;
+            let pts: Vec<Pos2> = (0..=((n as f64 * f) as usize))
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 / n as f32 * std::f32::consts::TAU;
+                    ctr + Vec2::new(a.cos(), a.sin()) * 17.0
+                })
+                .collect();
+            p.circle_stroke(ctr, 17.0, Stroke::new(3.0, veu(0.45)));
+            p.add(egui::Shape::line(pts, Stroke::new(3.0, TINTA)));
         }
     }
 
-    // medidores do traje (embaixo dos botões do canto)
-    let s = &g.survival;
-    let meters = [("O₂", s.o2, 30.0, 15.0), ("Bateria", s.battery, 20.0, 10.0), ("Traje", s.integrity, 35.0, 15.0), ("Energia", s.energy, 30.0, 10.0)];
-    let (mx, mut my) = (14.0, 90.0);
-    painter.rect_filled(Rect::from_min_size(Pos2::new(mx - 6.0, my - 10.0), Vec2::new(186.0, 17.0 * 4.0 + if s.in_pressure { 18.0 } else { 3.0 })), 6.0, glass);
-    for (name, v, warn, crit) in meters {
-        let col = if v <= crit {
-            Color32::from_rgb(255, 106, 85)
-        } else if v <= warn {
-            Color32::from_rgb(255, 182, 72)
-        } else {
-            Color32::from_rgb(127, 231, 255)
+    /// O₂ grande e, ao lado, bateria, traje e energia: número, nome e uma régua fina
+    fn telemetria(&self) {
+        let s = &self.g.survival;
+        let base = MY + 40.0;
+        let mede = |x: f32, larg: f32, nome: &str, v: f64, aviso: f64, critico: f64, tam: f32| {
+            let num = format!("{:.0}", v.max(0.0).ceil());
+            let pisca = (self.t * 2.5).fract() < 0.6;
+            let voz = if tam > 20.0 { Voz::Leve } else { Voz::Dado };
+            let cor = if v <= critico {
+                let w = estilo::largura(self.p, num.as_str(), voz, tam);
+                if pisca {
+                    // justo nos algarismos, com a mesma folga dos lados
+                    let (cima, baixo) = if tam > 20.0 { (42.0, 3.0) } else { (tam + 7.0, 5.0) };
+                    self.p.rect_filled(Rect::from_min_max(Pos2::new(x - 6.0, base - cima), Pos2::new(x + w + 6.0, base - baixo)), 0.0, PERIGO);
+                }
+                TINTA
+            } else if v <= aviso {
+                AVISO
+            } else {
+                TINTA
+            };
+            // o nome fica acima dos números pequenos e à direita do grande
+            let n = txt(self.p, Pos2::new(x, base - if tam > 20.0 { -4.0 } else { 5.0 }), Align2::LEFT_BOTTOM, num, voz, tam, cor);
+            if tam > 20.0 {
+                txt(self.p, Pos2::new(n.max.x + 10.0, base - 9.0), Align2::LEFT_BOTTOM, nome, Voz::Corpo, 13.0, tinta(0.85));
+            } else {
+                txt(self.p, Pos2::new(x, base - 26.0), Align2::LEFT_BOTTOM, nome, Voz::Corpo, 10.5, tinta(0.85));
+            }
+            estilo::regua(self.p, Pos2::new(x, base), larg, (v / 100.0) as f32, if v <= critico { PERIGO } else { cor });
         };
-        painter.text(Pos2::new(mx, my), Align2::LEFT_CENTER, name, FontId::proportional(12.0), ink);
-        let bar = Rect::from_min_size(Pos2::new(mx + 54.0, my - 4.0), Vec2::new(90.0, 8.0));
-        painter.rect_filled(bar, 3.0, glass);
-        painter.rect_filled(Rect::from_min_size(bar.min, Vec2::new(90.0 * (v / 100.0).clamp(0.0, 1.0) as f32, 8.0)), 3.0, col);
-        painter.text(Pos2::new(mx + 150.0, my), Align2::LEFT_CENTER, format!("{v:.0}"), FontId::monospace(11.0), ink);
-        my += 17.0;
-    }
-    if s.in_pressure {
-        painter.text(Pos2::new(mx, my), Align2::LEFT_CENTER, "recarregando no módulo", FontId::proportional(11.0), Color32::from_rgb(127, 231, 255));
-    }
-
-    // barra de itens
-    for b in c.buttons.iter() {
-        let Button::Slot(i) = b.b else { continue };
-        let r = Rect::from_center_size(pt(b.x, b.y), Vec2::splat(b.r * 2.0 / ppp));
-        let sel = g.inv.selected() == i as usize;
-        painter.rect_filled(r, 6.0, glass);
-        painter.rect_stroke(r, 6.0, Stroke::new(if sel { 2.5 } else { 1.0 }, if sel { Color32::from_rgb(255, 196, 90) } else { ink }), egui::StrokeKind::Inside);
-        if let Some(st) = g.inv.slot(i as usize) {
-            let sw = Rect::from_center_size(r.center() - Vec2::new(0.0, 1.0), Vec2::splat(r.width() * 0.86));
-            crate::icons::paint_item(painter, sw, st.item, Color32::WHITE);
-            painter.text(r.right_bottom() - Vec2::new(4.0, 2.0), Align2::RIGHT_BOTTOM, st.n.to_string(), FontId::monospace(11.0), ink);
+        mede(MX, 84.0, "O₂", s.o2, 30.0, 15.0, 38.0);
+        mede(MX + 104.0, 56.0, "Bateria", s.battery, 20.0, 10.0, 15.0);
+        mede(MX + 174.0, 56.0, "Traje", s.integrity, 35.0, 15.0, 15.0);
+        mede(MX + 244.0, 56.0, "Energia", s.energy, 30.0, 10.0, 15.0);
+        let cheio = s.o2 >= 99.5 && s.battery >= 99.5;
+        if s.in_pressure && !cheio {
+            txt(self.p, Pos2::new(MX + 316.0, base - 14.0), Align2::LEFT_CENTER, "Recarregando", Voz::Corpo, 11.0, TINTA);
         }
     }
-    if let (Some(item), Some(b)) = (g.inv.selected_item(), c.buttons.iter().find(|b| b.b == Button::Slot(g.inv.selected() as u8))) {
-        let at = pt(c.screen.0 * 0.5, b.y - b.r - 6.0 * ppp);
-        painter.text(at + Vec2::new(1.0, 1.0), Align2::CENTER_BOTTOM, &item.data().name, FontId::proportional(13.0), Color32::from_black_alpha(200));
-        painter.text(at, Align2::CENTER_BOTTOM, &item.data().name, FontId::proportional(13.0), ink);
-    }
 
-    // botão de ação
-    if let (Some(label), Some(b)) = (&g.base.use_label, c.buttons.iter().find(|b| b.b == Button::Use)) {
-        if c.use_visible && !c.modal {
-            let r = Rect::from_center_size(pt(b.x, b.y), Vec2::new(b.r * 8.0 / ppp, b.r * 2.0 / ppp));
-            let fill = if c.pressed(Button::Use) { Color32::from_rgba_unmultiplied(255, 170, 90, 200) } else { Color32::from_rgba_unmultiplied(20, 30, 60, 200) };
-            painter.rect_filled(r, b.r / ppp, fill);
-            painter.rect_stroke(r, b.r / ppp, Stroke::new(1.5, Color32::from_rgb(127, 231, 255)), egui::StrokeKind::Inside);
-            painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(15.0), ink);
+    /// o objetivo, embaixo da telemetria: nome, o que fazer e quanto falta
+    fn objetivo(&self) {
+        let v = self.g.missions.view(&self.g.inv);
+        let (x, mut y) = (MX, MY + 62.0);
+        let larg = 232.0;
+        let nome = txt(self.p, Pos2::new(x, y), Align2::LEFT_TOP, v.step.title.clone(), Voz::Linha, 19.0, TINTA);
+        if v.done {
+            estilo::glifo(self.p, Pos2::new(nome.max.x + 14.0, nome.center().y), 5.5, Glifo::Certo, PRONTO, 1.8);
         }
-    }
-    // câmara de pressurização e descanso
-    let (sw, sh) = (c.screen.0 / ppp, c.screen.1 / ppp);
-    if let Some((title, sub, f)) = g.base.airlock {
-        let ctr = Pos2::new(sw * 0.5, sh * 0.42);
-        painter.rect_filled(Rect::from_center_size(ctr, Vec2::new(300.0, 96.0)), 10.0, Color32::from_rgba_unmultiplied(10, 12, 28, 220));
-        painter.text(ctr - Vec2::new(0.0, 26.0), Align2::CENTER_CENTER, title, FontId::proportional(18.0), ink);
-        painter.text(ctr - Vec2::new(0.0, 2.0), Align2::CENTER_CENTER, sub, FontId::proportional(13.0), Color32::from_rgb(127, 231, 255));
-        let bar = Rect::from_center_size(ctr + Vec2::new(0.0, 26.0), Vec2::new(240.0, 8.0));
-        painter.rect_filled(bar, 4.0, glass);
-        painter.rect_filled(Rect::from_min_size(bar.min, Vec2::new(240.0 * f as f32, 8.0)), 4.0, Color32::from_rgb(127, 231, 255));
-    }
-    if let Some(msg) = g.base.fade {
-        painter.rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(sw, sh)), 0.0, Color32::from_black_alpha(210));
-        painter.text(Pos2::new(sw * 0.5, sh * 0.5), Align2::CENTER_CENTER, msg, FontId::proportional(20.0), ink);
-    }
-    // etiqueta da obra da estufa, presa acima dela
-    if let Some((at, pips, next, foot)) = g.site_label() {
-        if let Some(p) = project(Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32)) {
-            let r = Rect::from_center_size(p, Vec2::new(250.0, 92.0));
-            painter.rect_filled(r, 10.0, Color32::from_rgba_unmultiplied(8, 24, 32, 220));
-            painter.rect_stroke(r, 10.0, Stroke::new(1.5, Color32::from_rgb(111, 231, 255)), egui::StrokeKind::Inside);
-            painter.text(r.left_top() + Vec2::new(12.0, 8.0), Align2::LEFT_TOP, "Estufa", FontId::proportional(16.0), Color32::from_rgb(159, 240, 255));
-            for (i, on) in pips.iter().enumerate() {
-                let x = r.right() - 14.0 - (pips.len() - 1 - i) as f32 * 14.0;
-                painter.circle_filled(Pos2::new(x, r.top() + 17.0), 5.0, if *on { Color32::from_rgb(127, 224, 138) } else { Color32::from_rgba_unmultiplied(127, 163, 173, 90) });
+        y = nome.max.y + 1.0;
+        y += estilo::paragrafo(self.p, Pos2::new(x, y), v.step.text.clone(), Voz::Corpo, 12.0, tinta(0.92), larg) + 6.0;
+        if let Some(n) = &v.needs {
+            for (item, have, need) in n {
+                let ok = have >= need;
+                txt(self.p, Pos2::new(x, y), Align2::LEFT_TOP, item.data().name.clone(), Voz::Corpo, 11.5, tinta(if ok { 0.6 } else { 1.0 }));
+                if ok {
+                    estilo::glifo(self.p, Pos2::new(x + 152.0, y + 7.0), 4.5, Glifo::Certo, PRONTO, 1.6);
+                } else {
+                    txt(self.p, Pos2::new(x + 158.0, y), Align2::RIGHT_TOP, format!("{have}/{need}"), Voz::Dado, 11.5, TINTA);
+                }
+                y += 18.0;
             }
-            if let Some((name, cost)) = next {
-                painter.text(r.left_top() + Vec2::new(12.0, 32.0), Align2::LEFT_TOP, name, FontId::proportional(14.0), Color32::WHITE);
-                painter.text(r.left_top() + Vec2::new(12.0, 50.0), Align2::LEFT_TOP, cost, FontId::proportional(12.0), Color32::from_rgb(191, 234, 242));
-            }
-            painter.text(r.left_bottom() + Vec2::new(12.0, -8.0), Align2::LEFT_BOTTOM, foot, FontId::proportional(12.0), Color32::from_rgb(255, 211, 122));
-        }
-    }
-    draw_mission(painter, g, ppp, &project, ink, glass);
-    // avisos
-    let mut y = c.screen.1 / ppp * 0.3;
-    for (msg, t) in &g.toasts {
-        let a = (t.min(1.0) * 230.0) as u8;
-        let r = painter.text(Pos2::new(c.screen.0 / ppp * 0.5, y), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), Color32::from_rgba_unmultiplied(255, 240, 220, a));
-        painter.rect_filled(r.expand(6.0), 6.0, Color32::from_rgba_unmultiplied(10, 8, 24, a / 2));
-        painter.text(Pos2::new(c.screen.0 / ppp * 0.5, y), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), Color32::from_rgba_unmultiplied(255, 240, 220, a));
-        y += 30.0;
-    }
-
-    // morte
-    if let Some(d) = g.death {
-        if d.t >= 1.6 {
-            let ctr = Pos2::new(c.screen.0 / ppp * 0.5, c.screen.1 / ppp * 0.45);
-            painter.rect_filled(Rect::from_center_size(ctr, Vec2::new(340.0, 130.0)), 10.0, Color32::from_rgba_unmultiplied(12, 8, 28, 220));
-            painter.text(ctr - Vec2::new(0.0, 38.0), Align2::CENTER_CENTER, "Você morreu", FontId::proportional(22.0), Color32::from_rgb(255, 120, 100));
-            painter.text(ctr - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, Game::death_text(d.cause), FontId::proportional(15.0), ink);
-            if d.lost {
-                painter.text(ctr + Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, "Seus itens ficaram no chão", FontId::proportional(13.0), ink);
-            }
-            painter.text(ctr + Vec2::new(0.0, 44.0), Align2::CENTER_CENTER, "Toque para renascer no módulo", FontId::proportional(14.0), Color32::from_rgb(127, 231, 255));
-        }
-    }
-}
-
-fn label(b: Button) -> &'static str {
-    match b {
-        Button::Jump => "PULAR",
-        Button::RotL => "<",
-        Button::RotR => ">",
-        Button::ZoomIn => "+",
-        Button::ZoomOut => "-",
-        Button::Stats => "i",
-        Button::Planet => "M",
-        Button::Vsync => "V",
-        Button::Meteor => "*",
-        Button::Bench => "B",
-        Button::Build => "CONSTR.",
-        Button::Slot(_) | Button::Use => "",
-        Button::Close => "X",
-        Button::Menu => "||",
-        Button::Map => "MAPA",
-        Button::Bag => "BOLSA",
-    }
-}
-
-/// Cartão da missão (canto de cima à direita), banner de objetivo concluído e o marcador do objetivo: um losango em cima do
-/// ponto, com a distância, ou uma seta na borda da tela quando ele está fora dela.
-fn draw_mission(painter: &egui::Painter, g: &Game, ppp: f32, project: &dyn Fn(Vec3) -> Option<Pos2>, ink: Color32, glass: Color32) {
-    let (w, h) = (g.screen.0 / ppp, g.screen.1 / ppp);
-    let v = g.missions.view(&g.inv);
-    let cyan = Color32::from_rgb(127, 231, 255);
-    let card_w = 236.0;
-    // embaixo dos medidores do traje (canto de cima à esquerda)
-    let x0 = 8.0;
-    let mut lines: Vec<(String, f32, Color32)> = vec![
-        (if v.done { "Missão concluída".into() } else { format!("Missão {} de {}", v.index + 1, v.total) }, 11.0, cyan),
-        (v.step.title.clone(), 15.0, Color32::WHITE),
-        (v.step.text.clone(), 12.0, ink),
-    ];
-    if let Some(n) = &v.needs {
-        for (item, have, need) in n {
-            let col = if have >= need { Color32::from_rgb(140, 240, 160) } else { ink };
-            lines.push((format!("{} {have}/{need}", item.data().name), 12.0, col));
-        }
-    }
-    let bar = v.progress.filter(|_| v.needs.is_none());
-    let galleys: Vec<_> = lines.iter().map(|(t, size, col)| painter.layout(t.clone(), FontId::proportional(*size), *col, card_w - 20.0)).collect();
-    let text_h: f32 = galleys.iter().map(|g| g.size().y + 4.0).sum::<f32>() + if bar.is_some() { 14.0 } else { 0.0 };
-    let rect = Rect::from_min_size(Pos2::new(x0, 174.0), Vec2::new(card_w, text_h + 12.0));
-    painter.rect_filled(rect, 8.0, glass);
-    let mut y = rect.min.y + 7.0;
-    for (galley, (_, _, col)) in galleys.into_iter().zip(&lines) {
-        let gh = galley.size().y;
-        painter.galley(Pos2::new(x0 + 10.0, y), galley, *col);
-        y += gh + 4.0;
-    }
-    if let Some(f) = bar {
-        let b = Rect::from_min_size(Pos2::new(x0 + 10.0, y + 2.0), Vec2::new(card_w - 20.0 - 50.0, 7.0));
-        painter.rect_filled(b, 3.0, Color32::from_black_alpha(90));
-        painter.rect_filled(Rect::from_min_size(b.min, Vec2::new(b.width() * f as f32, 7.0)), 3.0, cyan);
-        let label = v.collected.map_or(format!("{:.0}%", f * 100.0), |c| {
-            let n = match v.step.kind {
+        } else if let Some(f) = v.progress {
+            let total = match v.step.kind {
                 spacing_core::rules::data::StepKind::Collect { n, .. } => n,
                 _ => 0,
             };
-            format!("{c}/{n}")
+            let at = Pos2::new(x, y + 5.0);
+            let num = match v.collected {
+                Some(c) => {
+                    estilo::contagem(self.p, at, 150.0, c, total, ACENTO);
+                    format!("{c}/{total}")
+                }
+                None => {
+                    estilo::regua(self.p, at, 150.0, f as f32, ACENTO);
+                    format!("{:.0}%", f * 100.0)
+                }
+            };
+            txt(self.p, Pos2::new(x + 160.0, y + 6.0), Align2::LEFT_CENTER, num, Voz::Dado, 11.5, TINTA);
+        }
+    }
+
+    /// o ponto do objetivo no mundo: um pino com a distância, ou uma seta na borda quando está fora da tela
+    fn pino(&self) {
+        let Some(t) = self.g.mission_target() else { return };
+        if self.g.base.indoor_view {
+            return;
+        }
+        let pl = self.g.player.pos;
+        let dist = spacing_core::js::hypot(t[0] - pl[0], t[2] - pl[2]);
+        let topo = Vec3::new(t[0] as f32, t[1] as f32 + 1.6, t[2] as f32);
+        // longe da telemetria, da barra e dos botões
+        let area = Rect::from_min_max(Pos2::new(48.0, 56.0), Pos2::new(self.tela.width() - 110.0, self.tela.height() - 96.0));
+        let rotulo = |at: Pos2, al: Align2| {
+            let s = format!("{dist:.0} m");
+            let w = estilo::largura(self.p, s.as_str(), Voz::Dado, 12.0);
+            let r = al.anchor_size(at, Vec2::new(w + 10.0, 18.0));
+            self.p.rect_filled(r, 0.0, veu(0.66));
+            txt(self.p, r.center(), Align2::CENTER_CENTER, s, Voz::Dado, 12.0, TINTA);
+        };
+        match self.projeta(topo).filter(|q| area.contains(*q)) {
+            Some(q) => {
+                let q = q + Vec2::new(0.0, (self.t * 2.0).sin() as f32 * 2.0);
+                self.p.add(egui::Shape::convex_polygon(vec![q, q + Vec2::new(-7.0, -11.0), q + Vec2::new(7.0, -11.0)], ACENTO, Stroke::NONE));
+                if dist > 4.0 {
+                    rotulo(q - Vec2::new(0.0, 15.0), Align2::CENTER_BOTTOM);
+                }
+            }
+            None => {
+                // direção na tela: do centro para o ponto projetado (atrás da câmera, invertido)
+                let q = self.g.view_proj * topo.extend(1.0);
+                let mut d = Vec2::new(q.x / q.w.abs().max(1e-4) * self.tela.width(), -q.y / q.w.abs().max(1e-4) * self.tela.height());
+                if q.w < 0.0 {
+                    d = -d;
+                }
+                let d = if d.length() < 1e-4 { Vec2::new(0.0, -1.0) } else { d.normalized() };
+                let ctr = area.center();
+                let k = (area.width() * 0.5 / d.x.abs().max(1e-4)).min(area.height() * 0.5 / d.y.abs().max(1e-4));
+                let at = ctr + d * k;
+                let l = Vec2::new(-d.y, d.x);
+                self.p.add(egui::Shape::convex_polygon(vec![at + d * 9.0, at - d * 5.0 + l * 8.0, at - d * 5.0 - l * 8.0], ACENTO, Stroke::NONE));
+                rotulo(at - d * 26.0, Align2::CENTER_CENTER);
+            }
+        }
+    }
+
+    /// a barra de itens: uma tira escura com fios entre os espaços; o escolhido tem o traço laranja embaixo
+    fn barra(&self) {
+        let inv = &self.g.inv;
+        let sel = inv.selected();
+        let mut topo = self.tela.max.y;
+        for b in &self.c.buttons {
+            let Button::Slot(i) = b.b else { continue };
+            let i = i as usize;
+            let r = Rect::from_center_size(self.pt(b.x, b.y), Vec2::splat(b.r * 2.0 / self.ppp));
+            topo = r.min.y;
+            let on = sel == i;
+            self.p.rect_filled(r, 0.0, veu(if on { 0.72 } else { 0.5 }));
+            if let Some(st) = inv.slot(i) {
+                crate::icons::paint_item(self.p, r.shrink(r.width() * 0.09).translate(Vec2::new(0.0, -2.0)), st.item, Color32::WHITE);
+                if st.n > 1 {
+                    conta(self.p, r, st.n, TINTA);
+                }
+            }
+            let base = Rect::from_min_max(Pos2::new(r.min.x, r.max.y), Pos2::new(r.max.x, r.max.y + if on { 3.0 } else { 1.0 }));
+            self.p.rect_filled(base, 0.0, if on { ACENTO } else { tinta(0.35) });
+        }
+        // o nome aparece quando a escolha muda e some sozinho
+        let Some(item) = inv.selected_item() else { return };
+        let id = egui::Id::unique("hud-escolhido");
+        let desde = self.p.ctx().data_mut(|d| {
+            let v = d.get_temp_mut_or_insert_with(id, || (item, self.t));
+            if v.0 != item {
+                *v = (item, self.t);
+            }
+            v.1
         });
-        painter.text(Pos2::new(b.max.x + 8.0, b.center().y), Align2::LEFT_CENTER, label, FontId::monospace(11.0), ink);
+        let a = (2.4 - (self.t - desde)).clamp(0.0, 0.4) as f32 / 0.4;
+        if a > 0.0 && !self.c.use_visible {
+            estilo::legenda(self.p, Pos2::new(self.tela.center().x, topo - 17.0), &item.data().name, 12.5, a);
+        }
     }
 
-    // objetivo concluído
-    if let Some((title, t)) = &g.banner {
-        let a = ((*t).min(0.5) / 0.5 * 235.0) as u8;
-        let ctr = Pos2::new(w * 0.5, h * 0.18);
-        painter.rect_filled(Rect::from_center_size(ctr, Vec2::new(360.0, 64.0)), 10.0, Color32::from_rgba_unmultiplied(10, 30, 40, a));
-        painter.text(ctr - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "Objetivo concluído", FontId::proportional(13.0), Color32::from_rgba_unmultiplied(127, 231, 255, a));
-        painter.text(ctr + Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, title, FontId::proportional(19.0), Color32::from_rgba_unmultiplied(255, 255, 255, a));
+    /// a ação ao alcance ("Entrar na base"): o único botão branco da tela
+    fn acao(&self) {
+        let (Some(s), Some(b)) = (&self.g.base.use_label, self.c.buttons.iter().find(|b| b.b == Button::Use)) else { return };
+        if !self.c.use_visible || self.c.modal {
+            return;
+        }
+        let w = (estilo::largura(self.p, s.as_str(), Voz::Forte, 15.0) + 44.0).max(132.0);
+        // a área de toque acompanha a largura desenhada (lib.rs passa para os controles)
+        self.p.ctx().data_mut(|d| d.insert_temp(meia_da_acao(), w * 0.5 * self.ppp));
+        let r = Rect::from_center_size(self.pt(b.x, b.y), Vec2::new(w, b.r * 2.0 / self.ppp));
+        let on = self.c.pressed(Button::Use);
+        self.p.rect_filled(r, 0.0, if on { ACENTO } else { TINTA });
+        txt(self.p, r.center(), Align2::CENTER_CENTER, s.as_str(), Voz::Forte, 15.0, NEGRO);
     }
 
-    // marcador
-    let Some(t) = g.mission_target() else { return };
-    if g.base.indoor_view {
+    /// etiqueta da obra da estufa: presa a ela por um fio
+    fn obra(&self) {
+        let Some((at, pips, next, foot)) = self.g.site_label() else { return };
+        let Some(q) = self.projeta(Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32)) else { return };
+        let tam = Vec2::new(248.0, 106.0);
+        // em cima da obra; se não cabe, embaixo do ponto. Nunca sobre a telemetria, os botões ou as legendas
+        let acima = q.y - 24.0 - tam.y > 8.0;
+        let x = (q.x - 20.0).clamp(MX + 330.0, (self.tela.width() - 196.0 - tam.x).max(MX + 330.0));
+        let r = Rect::from_min_size(Pos2::new(x, if acima { q.y - 24.0 - tam.y } else { (q.y + 24.0).max(12.0) }.min(self.tela.height() - 228.0 - tam.y).max(8.0)), tam);
+        let ponta = Pos2::new(q.x.clamp(r.min.x, r.max.x), if q.y > r.center().y { r.max.y } else { r.min.y });
+        self.p.line_segment([q, ponta], Stroke::new(1.0, TINTA));
+        self.p.circle_filled(q, 2.5, TINTA);
+        self.p.rect_filled(r, 0.0, veu(0.74));
+        let x = r.min.x + 12.0;
+        txt(self.p, Pos2::new(x, r.min.y + 7.0), Align2::LEFT_TOP, "Estufa", Voz::Linha, 17.0, TINTA);
+        let feitas = pips.iter().filter(|p| **p).count() as u32;
+        txt(self.p, Pos2::new(r.max.x - 12.0, r.min.y + 11.0), Align2::RIGHT_TOP, format!("{feitas}/{}", pips.len()), Voz::Dado, 12.0, TINTA);
+        estilo::contagem(self.p, Pos2::new(x, r.min.y + 32.0), r.width() - 24.0, feitas, pips.len() as u32, ACENTO);
+        if let Some((nome, custo)) = next {
+            txt(self.p, Pos2::new(x, r.min.y + 39.0), Align2::LEFT_TOP, nome, Voz::Corpo, 12.0, TINTA);
+            txt(self.p, Pos2::new(x, r.min.y + 56.0), Align2::LEFT_TOP, custo, Voz::Corpo, 11.0, tinta(0.9));
+        }
+        txt(self.p, Pos2::new(x, r.max.y - 8.0), Align2::LEFT_BOTTOM, foot, Voz::Corpo, 11.0, tinta(0.75));
+    }
+
+    /// legendas, embaixo, como no cinema
+    fn legendas(&self) {
+        let mut y = self.tela.max.y - 142.0;
+        for (msg, t) in self.g.toasts.iter().rev() {
+            estilo::legenda(self.p, Pos2::new(self.tela.center().x, y), msg, 13.0, t.min(0.4) as f32 / 0.4);
+            y -= 29.0;
+        }
+    }
+
+    /// cartões que atravessam a tela: objetivo cumprido, câmara de ar, a passagem escura do beliche e a morte
+    fn cartoes(&self) {
+        let (p, cx) = (self.p, self.tela.center().x);
+        let h = self.tela.height();
+        if let Some((titulo, t)) = &self.g.banner {
+            let a = (t.min(0.5) / 0.5) as f32;
+            let y = h * 0.4;
+            estilo::faixa(p, self.tela, y, 150.0, 0.8 * a);
+            espacado(p, Pos2::new(cx, y - 22.0), Align2::CENTER_CENTER, "Objetivo cumprido", Voz::Corpo, 12.0, 0.08, PRONTO.gamma_multiply(a));
+            txt(p, Pos2::new(cx, y + 8.0), Align2::CENTER_CENTER, titulo.as_str(), Voz::Leve, 32.0, tinta(a));
+        }
+        if let Some((titulo, sub, f)) = self.g.base.airlock {
+            let y = h * 0.42;
+            estilo::faixa(p, self.tela, y, 190.0, 0.86);
+            txt(p, Pos2::new(cx, y - 30.0), Align2::CENTER_CENTER, titulo, Voz::Leve, 26.0, TINTA);
+            txt(p, Pos2::new(cx, y - 2.0), Align2::CENTER_CENTER, sub, Voz::Corpo, 12.5, tinta(0.8));
+            estilo::regua(p, Pos2::new(cx - 130.0, y + 22.0), 260.0, f as f32, TINTA);
+            txt(p, Pos2::new(cx, y + 40.0), Align2::CENTER_CENTER, format!("{:.0}%", f * 100.0), Voz::Dado, 13.0, TINTA);
+        }
+        if let Some(msg) = self.g.base.fade {
+            p.rect_filled(self.tela, 0.0, veu(0.94));
+            txt(p, self.tela.center(), Align2::CENTER_CENTER, msg, Voz::Leve, 26.0, TINTA);
+        }
+        if let Some(d) = self.g.death.filter(|d| d.t >= 1.6) {
+            let a = ((d.t - 1.6) / 0.8).min(1.0) as f32;
+            p.rect_filled(self.tela, 0.0, veu(0.84 * a));
+            let y = h * 0.4;
+            espacado(p, Pos2::new(cx, y), Align2::CENTER_CENTER, "Sinal perdido", Voz::Leve, 44.0, 0.02, tinta(a));
+            txt(p, Pos2::new(cx, y + 40.0), Align2::CENTER_CENTER, Game::death_text(d.cause), Voz::Corpo, 14.0, tinta(0.85 * a));
+            if d.lost {
+                txt(p, Pos2::new(cx, y + 62.0), Align2::CENTER_CENTER, "Seus itens ficaram onde você caiu.", Voz::Corpo, 12.5, tinta(0.65 * a));
+            }
+            txt(p, Pos2::new(cx, h - 64.0), Align2::CENTER_CENTER, "Toque para voltar", Voz::Linha, 17.0, ACENTO.gamma_multiply(a));
+        }
+    }
+
+    /// os botões de toque e o joystick
+    fn toque(&self) {
+        for b in &self.c.buttons {
+            let g = match b.b {
+                Button::Slot(_) | Button::Use => continue,
+                Button::Map if !self.c.map_visible => continue,
+                x if x.de_teste() && !self.c.teste => continue,
+                Button::Jump => Glifo::Pular,
+                Button::RotL => Glifo::GirarEsq,
+                Button::RotR => Glifo::GirarDir,
+                Button::ZoomIn => Glifo::Mais,
+                Button::ZoomOut => Glifo::Menos,
+                Button::Build => Glifo::Construir,
+                Button::Close => Glifo::Fechar,
+                Button::Menu => Glifo::Pausa,
+                Button::Map => Glifo::Mapa,
+                Button::Bag => Glifo::Mochila,
+                Button::Stats => Glifo::Teste('i'),
+                Button::Planet => Glifo::Teste('M'),
+                Button::Vsync => Glifo::Teste('V'),
+                Button::Meteor => Glifo::Teste('*'),
+                Button::Bench => Glifo::Teste('B'),
+            };
+            if (b.b == Button::Close) != self.c.modal {
+                continue;
+            }
+            let on = self.c.pressed(b.b) || (b.b == Button::Build && self.g.interaction.build_mode);
+            estilo::disco(self.p, self.pt(b.x, b.y), b.r / self.ppp, g, on);
+        }
+        if let Some((ox, oy, x, y)) = self.c.stick() {
+            let r = self.c.stick_r / self.ppp;
+            self.p.circle(self.pt(ox, oy), r, veu(0.3), Stroke::new(1.0, tinta(0.5)));
+            self.p.circle_filled(self.pt(x, y), r * 0.36, TINTA);
+        }
+    }
+}
+
+/// quantidade no canto de um espaço, com a sombra que a separa do ícone
+pub fn conta(p: &egui::Painter, r: Rect, n: u32, cor: Color32) {
+    let at = r.right_bottom() - Vec2::new(4.0, 2.0);
+    for d in [Vec2::new(1.0, 1.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, -1.0)] {
+        txt(p, at + d, Align2::RIGHT_BOTTOM, n.to_string(), Voz::Dado, 11.0, veu(0.8));
+    }
+    txt(p, at, Align2::RIGHT_BOTTOM, n.to_string(), Voz::Dado, 11.0, cor);
+}
+
+/// o medidor do modo de teste e as linhas dos testes
+fn medidor(p: &egui::Painter, tela: Rect, info: &HudInfo) {
+    let (m, s) = (info.meter, info.stats);
+    let mut linhas = Vec::new();
+    if info.teste {
+        linhas.push(format!("{:.0} FPS  {:.1} ms (pior {:.1})", m.fps, m.ms, m.worst_ms).replace('.', ","));
+    }
+    if info.teste && info.show_stats {
+        let tris = if s.triangles >= 1_000_000 { format!("{:.2} mi", s.triangles as f64 / 1e6) } else { format!("{} mil", s.triangles / 1000) };
+        linhas.push(format!("{} chamadas (+{} na sombra) · {} triângulos · {} passadas de pós", s.draws, s.shadow_draws, tris, s.post_passes).replace('.', ","));
+        linhas.push(format!("chunks: {} na tela de {} ({} no mundo)", s.chunks_drawn, s.chunks_total, info.chunks));
+        linhas.push(format!("{} · cena {}×{} de {}×{} · MSAA {}x · {}", info.backend, info.scene.0, info.scene.1, info.size.0, info.size.1, info.msaa, info.present));
+        linhas.push(format!("{} · semente {} · x {:.1} y {:.1} z {:.1}", info.planet, info.seed, info.pos[0], info.pos[1], info.pos[2]));
+    }
+    linhas.extend(info.bench.iter().cloned());
+    if linhas.is_empty() {
         return;
     }
-    let p = g.player.pos;
-    let dist = spacing_core::js::hypot(t[0] - p[0], t[2] - p[2]);
-    let top = Vec3::new(t[0] as f32, t[1] as f32 + 1.6, t[2] as f32);
-    let margin = 30.0;
-    let on = project(top).filter(|q| q.x > margin && q.x < w - margin && q.y > margin && q.y < h - margin);
-    match on {
-        Some(q) => {
-            let s = 8.0;
-            let pts = vec![q + Vec2::new(0.0, -s), q + Vec2::new(s, 0.0), q + Vec2::new(0.0, s), q + Vec2::new(-s, 0.0)];
-            painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgba_unmultiplied(127, 231, 255, 200), Stroke::new(1.5, Color32::WHITE)));
-            if dist > 4.0 {
-                painter.text(q + Vec2::new(0.0, -18.0), Align2::CENTER_CENTER, format!("{dist:.0} m"), FontId::monospace(11.0), Color32::WHITE);
-            }
-        }
-        None => {
-            // direção na tela: do centro para o ponto projetado (atrás da câmera, invertido)
-            let ctr = Pos2::new(w * 0.5, h * 0.5);
-            let q = g.view_proj * top.extend(1.0);
-            let mut d = Vec2::new(q.x / q.w.abs().max(1e-4), -q.y / q.w.abs().max(1e-4));
-            if q.w < 0.0 {
-                d = -d;
-            }
-            let d = if d.length() < 1e-4 { Vec2::new(0.0, -1.0) } else { d.normalized() };
-            let k = ((w * 0.5 - margin) / d.x.abs().max(1e-4)).min((h * 0.5 - margin) / d.y.abs().max(1e-4));
-            let at = ctr + d * k;
-            let side = Vec2::new(-d.y, d.x);
-            let pts = vec![at + d * 12.0, at - d * 6.0 + side * 9.0, at - d * 6.0 - side * 9.0];
-            painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgba_unmultiplied(127, 231, 255, 220), Stroke::new(1.5, Color32::WHITE)));
-            painter.text(at - d * 22.0, Align2::CENTER_CENTER, format!("{dist:.0} m"), FontId::monospace(11.0), Color32::WHITE);
-        }
+    let larg = linhas.iter().map(|l| estilo::largura(p, l.as_str(), Voz::Dado, 11.0)).fold(0.0, f32::max);
+    let r = Rect::from_min_size(Pos2::new(tela.center().x - larg * 0.5, 120.0), Vec2::new(larg, linhas.len() as f32 * 15.0));
+    p.rect_filled(r.expand2(Vec2::new(10.0, 6.0)), 0.0, veu(0.7));
+    for (i, l) in linhas.iter().enumerate() {
+        txt(p, r.min + Vec2::new(0.0, i as f32 * 15.0), Align2::LEFT_TOP, l.as_str(), Voz::Dado, 11.0, TINTA);
     }
+}
+
+/// onde fica guardada a meia largura (pixels) do botão de ação
+pub fn meia_da_acao() -> egui::Id {
+    egui::Id::unique("hud-acao-meia")
 }
 
 pub fn draw(ctx: &egui::Context, c: &Controls, info: &HudInfo) -> Vec<UiAction> {
     let mut actions = Vec::new();
-    // telas abrem na hora (sem o esmaecer do egui) e opacas
-    ctx.all_styles_mut(|s| {
-        s.animation_time = 0.0;
-        s.visuals.window_fill = Color32::from_rgb(16, 18, 34);
-    });
-    let item_screen = matches!(info.game.screen_open, Some(Screen::Bag | Screen::Station(_)));
-    if let Some(screen) = info.game.screen_open.filter(|_| item_screen) {
-        crate::items_screen::draw(ctx, info.game, screen, &mut actions);
+    // telas abrem na hora (sem o esmaecer do egui)
+    ctx.all_styles_mut(|s| s.animation_time = 0.0);
+    let g = info.game;
+    match g.screen_open {
+        Some(s @ (Screen::Bag | Screen::Station(_))) => crate::items_screen::draw(ctx, g, s, &mut actions),
+        Some(Screen::Power) => crate::energia::draw(ctx, g, &mut actions),
+        Some(Screen::Map) => crate::map::draw(ctx, g, &mut actions),
+        // a pausa é de telas.rs, desenhada pelo App por cima do HUD
+        Some(Screen::Menu) | None => {}
     }
-    // a pausa (Screen::Menu) é uma tela cheia de telas.rs, desenhada pelo App por cima do HUD
-    if let Some(screen) = info.game.screen_open.filter(|s| !item_screen && *s != Screen::Menu) {
-        let r = ctx.content_rect();
-        let size = egui::vec2(r.width() * 0.86, r.height() * 0.8);
-        egui::Window::new("tela")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .fixed_size(size)
-            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -10.0))
-            .show(ctx, |ui| {
-                ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::proportional(15.0));
-                ui.style_mut().text_styles.insert(egui::TextStyle::Button, FontId::proportional(16.0));
-                ui.style_mut().spacing.button_padding = egui::vec2(12.0, 7.0);
-                match screen {
-                    Screen::Bag | Screen::Station(_) => {}
-                    Screen::Power => power_screen(ui, info.game),
-                    Screen::Menu => {}
-                    Screen::Map => crate::map::map_screen(ui, info.game, &mut actions),
-                }
-            });
+    // com uma tela aberta (ou a pausa) o HUD sai de cena
+    if g.screen_open.is_some() {
+        return actions;
     }
     let ppp = ctx.pixels_per_point();
-    let painter = ctx.layer_painter(egui::LayerId::background());
-    let pt = |x: f32, y: f32| Pos2::new(x / ppp, y / ppp);
-    let ink = Color32::from_rgba_unmultiplied(240, 236, 255, 230);
-    let glass = Color32::from_rgba_unmultiplied(20, 16, 40, 120);
-    let pressed = Color32::from_rgba_unmultiplied(255, 170, 90, 170);
-
-    draw_play(&painter, c, info.game, ppp, ink, glass);
-    if c.touched {
-        for b in &c.buttons {
-            if matches!(b.b, Button::Slot(_) | Button::Use) || (b.b == Button::Close) != c.modal {
-                continue;
-            }
-            let on = b.b == Button::Build && info.game.interaction.build_mode;
-            let fill = if c.pressed(b.b) || on { pressed } else { glass };
-            painter.circle(pt(b.x, b.y), b.r / ppp, fill, Stroke::new(1.5, ink));
-            let size = match b.b {
-                Button::Jump => 15.0,
-                Button::Build | Button::Map | Button::Bag => 11.0,
-                _ => 18.0,
-            };
-            painter.text(pt(b.x, b.y), Align2::CENTER_CENTER, label(b.b), FontId::proportional(size), ink);
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let q = Quadro { p: &p, c, g, ppp, tela: ctx.content_rect(), t: ctx.input(|i| i.time) };
+    q.mira();
+    if g.death.is_none() {
+        q.pino();
+        q.obra();
+        q.veus();
+        q.telemetria();
+        q.objetivo();
+        q.barra();
+        q.acao();
+        if c.touched {
+            q.toque();
         }
-        if let Some((ox, oy, x, y)) = c.stick() {
-            painter.circle(pt(ox, oy), c.stick_r / ppp, glass, Stroke::new(1.5, ink));
-            painter.circle_filled(pt(x, y), c.stick_r * 0.42 / ppp, Color32::from_rgba_unmultiplied(240, 236, 255, 150));
-        }
+        q.legendas();
     }
-
-    let m = info.meter;
-    let s = info.stats;
-    let fps = format!("{:.0} FPS  {:.1} ms (pior {:.1})", m.fps, m.ms, m.worst_ms).replace('.', ",");
-    let mut lines = vec![fps];
-    if info.show_stats {
-        let tris = if s.triangles >= 1_000_000 { format!("{:.2} mi", s.triangles as f64 / 1e6) } else { format!("{} mil", s.triangles / 1000) };
-        lines.push(format!("{} chamadas (+{} na sombra) · {} triângulos · {} passadas de pós", s.draws, s.shadow_draws, tris, s.post_passes).replace('.', ","));
-        lines.push(format!("chunks: {} na tela de {} ({} no mundo)", s.chunks_drawn, s.chunks_total, info.chunks));
-        lines.push(format!("{} · cena {}×{} de {}×{} · MSAA {}x · {}", info.backend, info.scene.0, info.scene.1, info.size.0, info.size.1, info.msaa, info.present));
-        lines.push(format!("{} · semente {} · nativo (Rust)", info.planet, info.seed));
-        lines.push(format!("x {:.1}  y {:.1}  z {:.1}", info.pos[0], info.pos[1], info.pos[2]).replace('.', ","));
-    }
-    lines.extend(info.bench.iter().cloned());
-    // à direita dos botões pequenos do canto (controls.rs: margem 28, raio 24)
-    let x0 = if c.touched { 28.0 + 24.0 * 17.8 + 12.0 } else { 12.0 };
-    let mut y = 10.0;
-    for (i, l) in lines.iter().enumerate() {
-        let font = FontId::monospace(if i == 0 { 15.0 } else { 12.5 });
-        let r = painter.text(Pos2::new(x0 + 1.0, y + 1.0), Align2::LEFT_TOP, l, font.clone(), Color32::from_black_alpha(200));
-        painter.text(Pos2::new(x0, y), Align2::LEFT_TOP, l, font, ink);
-        y += r.height() + 3.0;
-    }
+    q.cartoes();
+    medidor(&p, q.tela, info);
     actions
 }

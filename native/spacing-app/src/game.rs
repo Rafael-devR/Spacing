@@ -932,6 +932,11 @@ impl Game {
         self.base_y
     }
 
+    /// o chão onde o módulo pousou
+    pub fn lander_ground(&self) -> f64 {
+        self.lander_y
+    }
+
     /// abre ou fecha o mapa do tablet (precisa do Mapa, fabricado na bancada)
     pub fn toggle_map(&mut self) {
         if self.screen_open == Some(Screen::Map) {
@@ -1212,6 +1217,7 @@ impl Game {
             shocks: &self.shocks,
             storm: self.mars.as_ref().map(|m| m.dust() as f32).unwrap_or(0.0),
             indoor,
+            cine: None,
         }
     }
 }

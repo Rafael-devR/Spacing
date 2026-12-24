@@ -17,6 +17,7 @@ struct Globals {
   lamp: vec4<f32>,         // lanterna do capacete: posição, força
   point: vec4<f32>,        // luz do meteoro (PointLight do meteorFx): posição, intensidade (0 = apagada)
   point_col: vec4<f32>,
+  earth: vec4<f32>,        // a Terra no céu da tomada do título: centro (px), raio (px), ligada (1/0)
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;

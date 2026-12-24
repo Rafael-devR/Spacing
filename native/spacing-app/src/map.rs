@@ -7,11 +7,12 @@
 //! mesma informação vista de cima, numa imagem (um pixel por bloco); o tablet 3D fica para depois.
 use std::collections::{HashMap, HashSet};
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use egui::{Align2, Color32, Pos2, Rect, Stroke, Vec2};
 use spacing_core::blocks::*;
 use spacing_core::rules::exploration::MAP_CHUNK;
 use spacing_core::terrain::{CS, LANDER};
 
+use crate::estilo::{self, tinta, txt, veu, Glifo, Voz, ACENTO, NEGRO, TINTA};
 use crate::game::Game;
 use crate::hud::UiAction;
 
@@ -145,43 +146,35 @@ fn build_image(g: &Game) -> Option<(egui::ColorImage, i32, i32, i32, i32)> {
 }
 
 /// marcadores: cor e se tem nome
-const PLAYER: Color32 = Color32::from_rgb(0xff, 0x7a, 0x2f);
+const PLAYER: Color32 = TINTA;
 const LANDER_C: Color32 = Color32::from_rgb(0xff, 0xd2, 0x7a);
-const BASE_C: Color32 = Color32::from_rgb(0xf4, 0xf0, 0xe8);
-const GOAL_C: Color32 = Color32::from_rgb(0x7f, 0xe7, 0xff);
-const LOOT_C: Color32 = Color32::from_rgb(0xff, 0x9a, 0x4a);
+const BASE_C: Color32 = Color32::from_rgb(0xb9, 0xc2, 0xd6);
+const GOAL_C: Color32 = ACENTO;
+const LOOT_C: Color32 = Color32::from_rgb(0x6f, 0xc8, 0xff);
 
 fn ore_color(kind: &str) -> Option<(Color32, &'static str)> {
     Some(match kind {
-        "meteorite" => (Color32::from_rgb(0xff, 0xb0, 0x70), "meteorito"),
-        "crystal" => (Color32::from_rgb(0x8f, 0xf1, 0xff), "cristal"),
-        "gold" => (Color32::from_rgb(0xff, 0xd3, 0x4a), "ouro"),
-        "ilmenite" => (Color32::from_rgb(0xc9, 0xc3, 0xd9), "ilmenita"),
+        "meteorite" => (Color32::from_rgb(0xff, 0xb0, 0x70), "Meteorito"),
+        "crystal" => (Color32::from_rgb(0x8f, 0xf1, 0xff), "Cristal"),
+        "gold" => (Color32::from_rgb(0xff, 0xd3, 0x4a), "Ouro"),
+        "ilmenite" => (Color32::from_rgb(0xc9, 0xc3, 0xd9), "Ilmenita"),
         _ => return None,
     })
 }
 
-pub fn map_screen(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<UiAction>) {
-    let accent = Color32::from_rgb(127, 231, 255);
+/// O mapa ocupa a tela inteira; por cima, o nome, a legenda à esquerda e o zoom à direita.
+pub fn draw(ctx: &egui::Context, g: &Game, actions: &mut Vec<UiAction>) {
+    let tela = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("tela-mapa")).fixed_pos(Pos2::ZERO).order(egui::Order::Middle).fade_in(false).show(ctx, |ui| {
+        ui.set_min_size(tela.size());
+        mapa(ui, g, tela, actions);
+    });
+}
+
+fn mapa(ui: &mut egui::Ui, g: &Game, rect: Rect, _actions: &mut Vec<UiAction>) {
     let ctx = ui.ctx().clone();
     let zoom_id = egui::Id::unique("mapa-zoom");
     let mut span: f32 = ctx.data(|d| d.get_temp(zoom_id)).unwrap_or(80.0);
-    ui.horizontal(|ui| {
-        ui.heading(egui::RichText::new("Mapa").color(accent).strong());
-        ui.label(egui::RichText::new(format!("{} ladrilhos descobertos", g.exploration.revealed)).weak());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Fechar").clicked() {
-                actions.push(UiAction::Close);
-            }
-            if ui.button("−").clicked() {
-                span = (span * 1.4).min(420.0);
-            }
-            if ui.button("+").clicked() {
-                span = (span / 1.4).max(30.0);
-            }
-        });
-    });
-    ctx.data_mut(|d| d.insert_temp(zoom_id, span));
 
     // a imagem, refeita quando algo muda
     let tex_id = egui::Id::unique("mapa-textura");
@@ -203,9 +196,8 @@ pub fn map_screen(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<UiAction>) {
         }),
     };
 
-    let (rect, _) = ui.allocate_exact_size(ui.available_size() - Vec2::new(0.0, 22.0), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 8.0, Color32::from_rgb(8, 9, 20));
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, 0.0, NEGRO);
     let p = g.player.pos;
     let yaw = g.rig.yaw;
     let ppb = rect.width().min(rect.height()) / span;
@@ -227,10 +219,11 @@ pub fn map_screen(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<UiAction>) {
         painter.add(egui::Shape::mesh(mesh));
     }
     let pin = |at: Pos2, col: Color32, label: Option<&str>| {
-        painter.circle_filled(at, 5.0, col);
-        painter.circle_stroke(at, 5.0, Stroke::new(1.2, Color32::from_black_alpha(200)));
+        painter.circle(at, 5.0, col, Stroke::new(1.5, NEGRO));
         if let Some(l) = label {
-            painter.text(at + Vec2::new(0.0, -13.0), Align2::CENTER_CENTER, l, FontId::proportional(12.0), col);
+            let r = Rect::from_center_size(at + Vec2::new(0.0, -17.0), Vec2::new(estilo::largura(&painter, l, Voz::Corpo, 12.0) + 10.0, 18.0));
+            painter.rect_filled(r, 0.0, veu(0.72));
+            txt(&painter, r.center(), Align2::CENTER_CENTER, l, Voz::Corpo, 12.0, TINTA);
         }
     };
     // minérios e meteoritos vistos (dos chunks carregados, onde já foi descoberto)
@@ -261,17 +254,31 @@ pub fn map_screen(ui: &mut egui::Ui, g: &Game, actions: &mut Vec<UiAction>) {
     };
     let side = Vec2::new(-dir.y, dir.x);
     let a = to_screen(p[0], p[2]);
-    painter.add(egui::Shape::convex_polygon(vec![a + dir * 11.0, a - dir * 6.0 + side * 7.0, a - dir * 6.0 - side * 7.0], PLAYER, Stroke::new(1.5, Color32::WHITE)));
+    painter.add(egui::Shape::convex_polygon(vec![a + dir * 11.0, a - dir * 6.0 + side * 7.0, a - dir * 6.0 - side * 7.0], PLAYER, Stroke::new(2.0, NEGRO)));
 
-    // legenda
-    let legend = [(PLAYER, "você"), (LANDER_C, "módulo"), (BASE_C, "base"), (GOAL_C, "objetivo"), (LOOT_C, "itens caídos")];
-    ui.horizontal(|ui| {
-        for (col, name) in legend {
-            ui.label(egui::RichText::new(name).color(col));
+    // nome, legenda e zoom, sobre véus nas duas bordas
+    estilo::sombra(&painter, Rect::from_min_size(rect.min, Vec2::new(250.0, rect.height())), 0.92, egui::Direction::LeftToRight);
+    estilo::sombra(&painter, Rect::from_min_max(Pos2::new(rect.max.x - 150.0, rect.min.y), rect.max), 0.8, egui::Direction::RightToLeft);
+    estilo::folha(&painter, rect, "Mapa", 0.0);
+    let mut y = rect.min.y + 78.0;
+    let nomes = [(PLAYER, "Você"), (GOAL_C, "Objetivo"), (LANDER_C, "Módulo"), (BASE_C, "Base"), (LOOT_C, "Itens caídos")];
+    let minerios = ["meteorite", "crystal", "gold", "ilmenite"].map(|k| ore_color(k).unwrap());
+    for (i, (col, nome)) in nomes.into_iter().chain(minerios).enumerate() {
+        let c = Pos2::new(rect.min.x + 33.0, y);
+        if i < nomes.len() {
+            painter.circle_filled(c, 4.0, col);
+        } else {
+            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(6.0)), 0.0, col);
         }
-        for k in ["meteorite", "crystal", "gold", "ilmenite"] {
-            let (col, name) = ore_color(k).unwrap();
-            ui.label(egui::RichText::new(name).color(col));
-        }
-    });
+        txt(&painter, c + Vec2::new(15.0, 0.0), Align2::LEFT_CENTER, nome, Voz::Corpo, 12.0, tinta(0.9));
+        y += if i + 1 == nomes.len() { 30.0 } else { 21.0 };
+    }
+    let x = rect.max.x - 48.0;
+    if estilo::botao_glifo(ui, egui::Id::unique("mapa-mais"), Pos2::new(x, rect.max.y - 96.0), Glifo::Mais) {
+        span = (span / 1.4).max(30.0);
+    }
+    if estilo::botao_glifo(ui, egui::Id::unique("mapa-menos"), Pos2::new(x, rect.max.y - 44.0), Glifo::Menos) {
+        span = (span * 1.4).min(420.0);
+    }
+    ctx.data_mut(|d| d.insert_temp(zoom_id, span));
 }

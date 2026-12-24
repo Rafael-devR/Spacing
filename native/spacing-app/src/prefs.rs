@@ -105,11 +105,13 @@ pub struct Prefs {
     pub mira_acima: bool,
     /// só no computador (no celular o jogo já ocupa a tela toda)
     pub tela_cheia: bool,
+    /// modo de teste: medidor, botões de diagnóstico e escolha do planeta (no jogo, trocar de planeta é da história)
+    pub teste: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { qualidade: Qualidade::Auto, som: true, vibracao: true, tremor: Tremor::Normal, mira_acima: true, tela_cheia: false }
+        Self { qualidade: Qualidade::Auto, som: true, vibracao: true, tremor: Tremor::Normal, mira_acima: true, tela_cheia: false, teste: false }
     }
 }
 
@@ -126,6 +128,7 @@ impl Prefs {
         p.som = flag("sound", p.som);
         p.vibracao = flag("vibration", p.vibracao);
         p.tela_cheia = flag("fullscreen", p.tela_cheia);
+        p.teste = flag("devMode", p.teste);
         if let Some(a) = v.get("touchAim").and_then(Value::as_str) {
             p.mira_acima = a != "finger";
         }
@@ -140,6 +143,7 @@ impl Prefs {
             "shake": self.tremor.chave(),
             "touchAim": if self.mira_acima { "offset" } else { "finger" },
             "fullscreen": self.tela_cheia,
+            "devMode": self.teste,
         })
     }
 
@@ -166,7 +170,7 @@ mod tests {
 
     #[test]
     fn ida_e_volta_e_padrao() {
-        let p = Prefs { qualidade: Qualidade::Media, som: false, vibracao: true, tremor: Tremor::Baixo, mira_acima: false, tela_cheia: true };
+        let p = Prefs { qualidade: Qualidade::Media, som: false, vibracao: true, tremor: Tremor::Baixo, mira_acima: false, tela_cheia: true, teste: true };
         assert_eq!(Prefs::de_json(&p.para_json()), p);
         // arquivo velho ou estragado: o que não se lê fica no padrão
         assert_eq!(Prefs::de_json(&json!({ "quality": "ultra", "sound": "sim" })), Prefs::default());

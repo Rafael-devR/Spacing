@@ -10,9 +10,13 @@ use crate::controls::Controls;
 use crate::game::{Game, Models};
 use crate::{hud, Options};
 
+/// tamanho das capturas: um celular deitado, com dois pixels por ponto (844×390 pontos)
+pub(crate) const TELA: (u32, u32) = (1688, 780);
+pub(crate) const PPP: f32 = 2.0;
+
 pub fn run(dir: &str, opts: Options) {
     let _ = std::fs::create_dir_all(dir);
-    let (w, h) = (1280u32, 720u32);
+    let (w, h) = TELA;
     let mut r = match pollster::block_on(Renderer::new_headless(w, h, planet(opts.planet))) {
         Ok(r) => r,
         Err(e) => {
@@ -27,6 +31,8 @@ pub fn run(dir: &str, opts: Options) {
     println!("desenho: {} ({}), MSAA {}x, cena {:?}", r.adapter_name, r.backend, r.msaa(), r.scene_size());
     let models = Models::load(&mut r);
     let egui = egui::Context::default();
+    crate::fontes::install(&egui);
+    egui.set_pixels_per_point(PPP);
     // o atlas dos ícones também vira uma captura (para olhar os modelos dos itens)
     if let Some((px, w, h)) = crate::icons::Icons::ensure(&r, &egui) {
         let file = std::fs::File::create(format!("{dir}/0-icones.png")).expect("arquivo");
@@ -35,11 +41,13 @@ pub fn run(dir: &str, opts: Options) {
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header().and_then(|mut wr| wr.write_image_data(&px)).expect("png");
     }
+    // a densidade só passa a valer no quadro seguinte
+    let mut pendente = egui.run_ui(Default::default(), |_| {}).textures_delta;
     let t0 = Instant::now();
     let mut game = Game::new(opts.planet, opts.seed.unwrap_or(crate::DEFAULT_SEED), 3);
     println!("mundo inicial: {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
     let mut c = Controls::default();
-    c.layout(w as f32, h as f32, 1.0);
+    c.layout(w as f32, h as f32, PPP);
     c.touched = true;
     let meter = hud::Meter::default();
     let dt = 1.0 / 60.0;
@@ -85,7 +93,7 @@ pub fn run(dir: &str, opts: Options) {
             ((q.x / q.w * 0.5 + 0.5) * w as f32, (0.5 - q.y / q.w * 0.5) * h as f32)
         };
         if f == 425 {
-            c.layout(w as f32, h as f32, 1.0);
+            c.layout(w as f32, h as f32, PPP);
             let p = game.player.pos;
             let ground = [p[0].floor() + 2.5, p[1] - 0.5, p[2].floor() + 0.5];
             let (x, y) = screen_of(&game, ground);
@@ -164,6 +172,7 @@ pub fn run(dir: &str, opts: Options) {
             let (x, y) = screen_of(&game, [p[0].floor() - 1.5, p[1] - 0.5, p[2].floor() + 0.5]);
             c.tap(x, y, false);
         }
+        c.use_visible = game.base.use_label.is_some();
         game.update(dt, &mut c);
         game.sync(&mut r);
         let Some((_, name)) = shots.iter().find(|s| s.0 == f) else { continue };
@@ -178,7 +187,7 @@ pub fn run(dir: &str, opts: Options) {
         game.sync(&mut r);
         let path = format!("{dir}/{name}.png");
         let t = Instant::now();
-        stats = shoot(&mut r, &models, &egui, &c, &mut game, &meter, stats, &path, None);
+        stats = shoot(&mut r, &models, &egui, &c, &mut game, &meter, stats, &path, Some(&mut pendente));
         println!("  sprites: {} (baforadas {}, pedrinhas {}), pedaços {}, itens voando {}, inventário {:?}", game.sprite_count(), game.puffs.active(), game.particles.active(), game.debris.count(), game.drops.drops.len(), game.inv.totals());
         println!("  base {:?} vista de dentro {} porta {:.2}", game.base.mode, game.base.indoor_view, game.base.door);
         println!("  mira {:?} progresso {:?} alvo {:?} dureza {:?}", game.interaction.aim, game.interaction.progress, game.interaction.target.as_ref().map(|t| t.key()), game.interaction.target.as_ref().map(|t| t.hardness()));
@@ -247,21 +256,24 @@ pub(crate) fn shoot(r: &mut Renderer, models: &Models, egui: &egui::Context, c: 
             seed: g.seed,
             pos: g.player.pos,
             chunks: g.world.chunk_count(),
-            show_stats: true,
+            show_stats: false,
+            teste: false,
             bench: Vec::new(),
             game: g,
         };
         hud::draw(ctx, c, &info);
     };
-    shoot_with(r, models, egui, game, path, pending, &draw)
+    shoot_with(r, models, egui, game, path, pending, None, &draw)
 }
 
-/// Desenha o mundo do jogo e, por cima, o que `draw` pedir (o HUD do jogo ou uma tela de teste). Grava um PNG.
-pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context, game: &mut Game, path: &str, pending: Option<&mut egui::TexturesDelta>, draw: &dyn Fn(&egui::Context, &Game)) -> spacing_render::FrameStats {
+/// Desenha o mundo do jogo e, por cima, o que `draw` pedir (o HUD do jogo ou uma tela de teste). Grava um PNG. `vitrine`: usa a
+/// câmera da tomada do título, neste tempo (s).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context, game: &mut Game, path: &str, pending: Option<&mut egui::TexturesDelta>, vitrine: Option<f64>, draw: &dyn Fn(&egui::Context, &Game)) -> spacing_render::FrameStats {
     let (w, h) = r.size();
     let (prims, textures, ppp) = {
         let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32) / egui.pixels_per_point())),
             ..Default::default()
         };
         // uma janela nova do egui só aparece no segundo quadro (o primeiro mede) e só fica no lugar certo no terceiro
@@ -277,7 +289,11 @@ pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context
         out.textures_delta = tex;
         (egui.tessellate(out.shapes, out.pixels_per_point), out.textures_delta, out.pixels_per_point)
     };
-    let frame = game.frame(models, w as f64 / h as f64);
+    let aspecto = w as f64 / h as f64;
+    let frame = match vitrine {
+        Some(t) => crate::vitrine::quadro(game, models, t, aspecto),
+        None => game.frame(models, aspecto),
+    };
     let stats = r.render(&frame, Some(Ui { primitives: &prims, textures: &textures, pixels_per_point: ppp })).unwrap_or_default();
     let px = r.read_pixels().expect("pixels");
     let file = std::fs::File::create(path).expect("arquivo");

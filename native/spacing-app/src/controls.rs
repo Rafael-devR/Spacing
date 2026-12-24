@@ -31,6 +31,13 @@ pub enum Button {
     Bag,
 }
 
+impl Button {
+    /// só existe no modo de teste
+    pub fn de_teste(self) -> bool {
+        matches!(self, Button::Stats | Button::Planet | Button::Vsync | Button::Meteor | Button::Bench)
+    }
+}
+
 /// a mira de um dedo (ou do mouse) fora dos botões e do joystick
 #[derive(Clone, Copy, Debug)]
 pub struct Pointer {
@@ -103,13 +110,21 @@ pub struct Controls {
     pub screen: (f32, f32),
     /// o botão de ação aparece (há algo para usar perto)
     pub use_visible: bool,
+    /// meia largura do botão de ação (pixels), a que o HUD desenhou no quadro anterior
+    pub use_meia: f32,
+    /// o cartão da morte está na tela: não há botões, e qualquer toque renasce
+    pub morto: bool,
     /// uma tela está aberta: só o botão de fechar e a própria tela recebem toques
     pub modal: bool,
+    /// o Mapa está no traje: o botão dele aparece
+    pub map_visible: bool,
+    /// modo de teste (configurações): botões e teclas de diagnóstico, troca de planeta, meteoro
+    pub teste: bool,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { scripted: None, fingers: HashMap::new(), keys: Default::default(), buttons: Vec::new(), stick_r: 60.0, actions: Actions::default(), touched: cfg!(target_os = "android"), aim_offset: 80.0, aim_above: true, hover: None, screen: (1.0, 1.0), use_visible: false, modal: false }
+        Self { scripted: None, fingers: HashMap::new(), keys: Default::default(), buttons: Vec::new(), stick_r: 60.0, actions: Actions::default(), touched: cfg!(target_os = "android"), aim_offset: 80.0, aim_above: true, hover: None, screen: (1.0, 1.0), use_visible: false, use_meia: 66.0, morto: false, modal: false, map_visible: false, teste: false }
     }
 }
 
@@ -117,57 +132,69 @@ impl Controls {
     /// Arruma os botões para o tamanho da tela (pixels) e a densidade (pixels por ponto).
     pub fn layout(&mut self, w: f32, h: f32, ppp: f32) {
         let u = ppp;
-        let m = 28.0 * u;
-        let big = 46.0 * u;
-        let small = 24.0 * u;
+        let m = 26.0 * u;
+        let big = 40.0 * u;
+        let small = 22.0 * u;
         self.stick_r = 56.0 * u;
         self.aim_offset = 80.0 * u;
+        self.use_meia = 66.0 * u;
         self.screen = (w, h);
-        let jx = w - m - big;
-        let jy = h - m - big;
+        let (jx, jy) = (w - m - big, h - m - big);
+        // girar, construir e girar ficam num arco em volta do pulo, à mesma distância do polegar
+        let arco = |b: Button, graus: f32| {
+            let (s, c) = graus.to_radians().sin_cos();
+            ButtonRect { b, x: jx + c * 90.0 * u, y: jy + s * 90.0 * u, r: small }
+        };
+        let topo = |b: Button, k: f32| ButtonRect { b, x: w - m - small - k * 54.0 * u, y: 40.0 * u, r: small };
+        // modo de teste: segunda fileira, embaixo da telemetria e à direita do objetivo
+        let teste = |b: Button, k: f32| ButtonRect { b, x: (w * 0.5 - 92.0 * u).max(284.0 * u) + k * 46.0 * u, y: 90.0 * u, r: 16.0 * u };
         self.buttons = vec![
             ButtonRect { b: Button::Jump, x: jx, y: jy, r: big },
-            ButtonRect { b: Button::RotL, x: jx - big - small * 1.6, y: jy + big * 0.35, r: small },
-            ButtonRect { b: Button::RotR, x: jx + big * 0.1, y: jy - big - small * 1.4, r: small },
-            ButtonRect { b: Button::ZoomIn, x: w - m - small, y: m + small + 40.0 * u, r: small },
-            ButtonRect { b: Button::ZoomOut, x: w - m - small, y: m + small * 3.4 + 40.0 * u, r: small },
-            ButtonRect { b: Button::Stats, x: m + small, y: m + small, r: small },
-            ButtonRect { b: Button::Planet, x: m + small * 3.6, y: m + small, r: small },
-            ButtonRect { b: Button::Vsync, x: m + small * 6.2, y: m + small, r: small },
-            ButtonRect { b: Button::Meteor, x: m + small * 8.8, y: m + small, r: small },
-            ButtonRect { b: Button::Bench, x: m + small * 11.4, y: m + small, r: small },
-            ButtonRect { b: Button::Menu, x: m + small * 14.0, y: m + small, r: small },
-            ButtonRect { b: Button::Map, x: m + small * 16.6, y: m + small, r: small },
-            ButtonRect { b: Button::Build, x: jx - big * 2.1, y: jy - big * 1.4, r: small * 1.25 },
+            arco(Button::RotL, 176.0),
+            arco(Button::Build, 223.0),
+            arco(Button::RotR, 270.0),
+            ButtonRect { b: Button::ZoomIn, x: w - m - small, y: 104.0 * u, r: small },
+            ButtonRect { b: Button::ZoomOut, x: w - m - small, y: 154.0 * u, r: small },
+            topo(Button::Menu, 0.0),
+            topo(Button::Bag, 1.0),
+            topo(Button::Map, 2.0),
+            topo(Button::Close, 0.0),
+            teste(Button::Stats, 0.0),
+            teste(Button::Planet, 1.0),
+            teste(Button::Vsync, 2.0),
+            teste(Button::Meteor, 3.0),
+            teste(Button::Bench, 4.0),
         ];
-        // botão de ação: em cima da barra, no meio; fechar: canto de cima à direita
-        self.buttons.push(ButtonRect { b: Button::Use, x: w * 0.5, y: h - 10.0 * u - 40.0 * u - 52.0 * u, r: 24.0 * u });
-        self.buttons.push(ButtonRect { b: Button::Close, x: w - m - small, y: m + small, r: small });
-        // barra de itens embaixo, no meio
-        let (slot, gap) = (40.0 * u, 5.0 * u);
-        let n = 8.0;
-        let x0 = w * 0.5 - (n * slot + (n - 1.0) * gap) * 0.5 + slot * 0.5;
+        // barra de itens embaixo, no meio: uma tira só (encolhe nas telas estreitas para não encostar nos botões)
+        let gap = 2.0 * u;
+        let slot = ((w * 0.5 - 222.0 * u) / 4.2).clamp(34.0 * u, 42.0 * u);
+        let x0 = w * 0.5 - 3.5 * (slot + gap);
+        let y = h - 12.0 * u - slot * 0.5;
         for i in 0..8 {
-            self.buttons.push(ButtonRect { b: Button::Slot(i), x: x0 + i as f32 * (slot + gap), y: h - 10.0 * u - slot * 0.5, r: slot * 0.5 });
+            self.buttons.push(ButtonRect { b: Button::Slot(i), x: x0 + i as f32 * (slot + gap), y, r: slot * 0.5 });
         }
-        // mochila: à direita da barra
-        self.buttons.push(ButtonRect { b: Button::Bag, x: x0 + 8.0 * (slot + gap) + slot * 0.2, y: h - 10.0 * u - slot * 0.5, r: slot * 0.5 });
-        let _ = h;
+        // botão de ação: em cima da barra
+        self.buttons.push(ButtonRect { b: Button::Use, x: w * 0.5, y: y - slot * 0.5 - 46.0 * u, r: 20.0 * u });
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Button> {
+        if self.morto && !self.modal {
+            return None;
+        }
         self.buttons
             .iter()
             .filter(|b| match b.b {
                 Button::Use => self.use_visible && !self.modal,
                 Button::Close => self.modal,
+                Button::Map => self.map_visible && !self.modal,
+                b if b.de_teste() => self.teste && !self.modal,
                 _ => !self.modal,
             })
             .find(|b| match b.b {
                 // espaços da barra: quadrados encostados (sem folga a mais)
                 Button::Slot(_) => (x - b.x).abs() <= b.r && (y - b.y).abs() <= b.r,
                 // pílula larga com o texto
-                Button::Use => (x - b.x).abs() <= b.r * 4.0 && (y - b.y).abs() <= b.r,
+                Button::Use => (x - b.x).abs() <= self.use_meia + b.r * 0.3 && (y - b.y).abs() <= b.r,
                 _ => (x - b.x).powi(2) + (y - b.y).powi(2) <= (b.r * 1.25).powi(2),
             })
             .map(|b| b.b)
@@ -206,7 +233,7 @@ impl Controls {
         let f = if let Some(b) = self.hit(x, y) {
             self.press(b);
             Finger::Button(b)
-        } else if touch && x < screen_w * 0.5 {
+        } else if touch && !self.morto && x < screen_w * 0.5 {
             Finger::Stick { ox: x, oy: y, x, y }
         } else {
             Finger::Aim { x, y, moved: 0.0, t: std::time::Instant::now(), touch }
@@ -305,12 +332,12 @@ impl Controls {
                     " " | "space" => self.actions.jump = true,
                     "q" => self.actions.rotate -= 1.0,
                     "e" => self.actions.rotate += 1.0,
-                    "f3" => self.actions.toggle_stats = true,
+                    "f3" if self.teste => self.actions.toggle_stats = true,
                     "i" | "tab" => self.actions.bag = true,
-                    "m" => self.actions.switch_planet = true,
-                    "v" => self.actions.toggle_vsync = true,
-                    "t" => self.actions.meteor = true,
-                    "b" => self.actions.bench = true,
+                    "m" if self.teste => self.actions.switch_planet = true,
+                    "v" if self.teste => self.actions.toggle_vsync = true,
+                    "t" if self.teste => self.actions.meteor = true,
+                    "b" if self.teste => self.actions.bench = true,
                     "c" | "x" => self.actions.toggle_build = true,
                     "f" | "enter" => self.actions.use_ = true,
                     // Esc fecha a tela aberta; sem tela, abre o menu
@@ -380,5 +407,56 @@ mod tests {
         assert!(c.take_actions().jump);
         c.touch_end(1);
         assert_eq!(c.move_dir(), (0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod testes_de_toque {
+    use super::*;
+
+    fn controles() -> Controls {
+        let mut c = Controls::default();
+        c.layout(1688.0, 780.0, 2.0);
+        c
+    }
+
+    #[test]
+    fn morto_qualquer_toque_renasce() {
+        let mut c = controles();
+        c.morto = true;
+        // em cima da barra, da pausa e na metade do joystick
+        for (i, (x, y)) in [(844.0, 720.0), (1592.0, 80.0), (200.0, 500.0)].into_iter().enumerate() {
+            c.actions = Actions::default();
+            c.touch_start(i as u64, x, y, 1688.0);
+            c.touch_end(i as u64);
+            assert!(c.actions.taps[0].is_some() && c.actions.select.is_none() && !c.actions.menu);
+        }
+    }
+
+    #[test]
+    fn acao_responde_so_onde_foi_desenhada() {
+        let mut c = controles();
+        c.use_visible = true;
+        let b = *c.buttons.iter().find(|b| b.b == Button::Use).unwrap();
+        c.use_meia = 150.0;
+        assert_eq!(c.hit(b.x - 145.0, b.y), Some(Button::Use));
+        assert_eq!(c.hit(b.x - 170.0, b.y), None);
+    }
+
+    #[test]
+    fn botoes_nao_se_cobrem() {
+        for (w, h) in [(640.0, 360.0), (780.0, 360.0), (844.0, 390.0), (915.0, 412.0), (1280.0, 800.0)] {
+            let mut c = Controls::default();
+            c.layout(w, h, 1.0);
+            let vis: Vec<_> = c.buttons.iter().filter(|b| b.b != Button::Close).collect();
+            for (i, a) in vis.iter().enumerate() {
+                for b in &vis[i + 1..] {
+                    if matches!((a.b, b.b), (Button::Slot(_), Button::Slot(_))) || a.b == Button::Use || b.b == Button::Use {
+                        continue;
+                    }
+                    assert!((a.x - b.x).hypot(a.y - b.y) >= a.r + b.r, "{w}x{h}: {:?} e {:?}", a.b, b.b);
+                }
+            }
+        }
     }
 }

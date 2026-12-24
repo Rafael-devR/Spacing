@@ -6,8 +6,8 @@ pub mod capture;
 pub mod controls;
 pub mod desempenho;
 pub mod effects;
-#[cfg(not(target_os = "android"))]
-pub mod fonte;
+pub mod energia;
+pub mod estilo;
 pub mod fontes;
 pub mod game;
 pub mod greenhouse;
@@ -23,6 +23,7 @@ pub mod sons;
 pub mod storage;
 pub mod telas;
 pub mod vibracao;
+pub mod vitrine;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -88,6 +89,7 @@ fn quadro_vazio() -> Frame<'static> {
         point: None,
         shocks: &[],
         indoor: true,
+        cine: None,
     }
 }
 
@@ -98,6 +100,13 @@ struct App {
     load_t: f64,
     /// o carregamento some aos poucos por cima do jogo (1 → 0)
     fade: f32,
+    /// o mundo atrás do título (`vitrine.rs`). Fica fora de `game` para nunca ser gravado por cima do progresso do jogador
+    cenario: Option<Game>,
+    cen_t: f64,
+    /// quanto da tomada já apareceu (0 = preto)
+    cen_luz: f32,
+    /// falta montar o mundo da vitrine: um quadro mostra o título antes, porque montar trava um instante
+    cen_pedido: bool,
     menus: telas::Menus,
     /// teclas de navegação das telas de menu deste quadro
     nav: telas::Nav,
@@ -117,6 +126,8 @@ struct App {
     stats: FrameStats,
     show_stats: bool,
     vsync: bool,
+    /// no título o quadro acompanha a tela: a cena é só fundo e não vale gastar bateria com ela
+    vsync_menu: bool,
     bench: Option<effects::EffectBench>,
     /// o teste de desempenho (cenários) em andamento; depois dele vem o custo dos efeitos (`bench`) e o jogo recarrega
     teste: Option<desempenho::Teste>,
@@ -167,6 +178,10 @@ impl App {
             fase: Fase::Titulo,
             load_t: 0.0,
             fade: 0.0,
+            cenario: None,
+            cen_t: 0.0,
+            cen_luz: 0.0,
+            cen_pedido: false,
             menus: telas::Menus::default(),
             nav: telas::Nav::default(),
             prefs,
@@ -183,8 +198,9 @@ impl App {
             egui,
             meter: hud::Meter::default(),
             stats: FrameStats::default(),
-            show_stats: true,
+            show_stats: false,
             vsync: false,
+            vsync_menu: false,
             bench: None,
             teste: None,
             teste_efeitos: false,
@@ -207,12 +223,23 @@ impl App {
         match pollster::block_on(Renderer::new(window.clone().into(), display, size.width, size.height, p)) {
             Ok(mut r) => {
                 self.models = Some(Models::load(&mut r));
+                // as texturas do egui (letras, ícones, mapa) morreram com o desenho antigo, e ele só reenvia o que muda: começa de novo
+                self.egui = egui::Context::default();
+                fontes::install(&self.egui);
                 let _ = icons::Icons::ensure(&r, &self.egui);
+                if let Some(g) = &mut self.cenario {
+                    g.world.remesh_all();
+                    self.cen_luz = 0.0;
+                }
                 if let Some(g) = &mut self.game {
                     // superfície nova (o app voltou do fundo): refaz todas as malhas
                     g.world.remesh_all();
                 }
                 self.renderer = Some(r);
+                self.vsync_menu = false;
+                if let (true, Some(r)) = (self.vsync, &mut self.renderer) {
+                    r.set_vsync(true);
+                }
                 self.layout();
                 self.last = None;
                 window.request_redraw();
@@ -243,6 +270,7 @@ impl App {
     /// Aplica as configurações ao que já existe: escala da cena, mira, tremor (no quadro) e tela cheia.
     fn aplicar_prefs(&mut self) {
         self.controls.aim_above = self.prefs.mira_acima;
+        self.controls.teste = self.prefs.teste;
         self.sfx.set_muted(!self.prefs.som);
         self.vib.ativa(self.prefs.vibracao);
         self.scaler.reset();
@@ -267,6 +295,8 @@ impl App {
     /// começa a carregar o planeta escolhido (o jogo é montado no quadro seguinte, com a tela já à mostra)
     fn carregar(&mut self) {
         self.game = None;
+        self.cenario = None;
+        self.cen_pedido = false;
         self.fase = Fase::Carregando;
         self.load_t = 0.0;
     }
@@ -445,7 +475,8 @@ impl App {
         self.last = Some(now);
         self.meter.frame(dt);
         let alvo = self.escala_cena();
-        let auto = self.prefs.qualidade == prefs::Qualidade::Auto;
+        // só no jogo: no título um quadro lento é o mundo sendo montado, não a placa
+        let auto = self.fase == Fase::Jogo && self.prefs.qualidade == prefs::Qualidade::Auto;
         if let (Some(b), Some(r)) = (self.bench.as_mut(), self.renderer.as_mut()) {
             if b.frame(dt, r) {
                 // acabou: a resolução volta à de antes
@@ -457,6 +488,10 @@ impl App {
                 r.set_scale(self.base_scale * s as f32);
             }
         }
+        // modo de teste desligado: o resultado dos efeitos sai da tela
+        if !self.prefs.teste && !self.teste_efeitos && self.bench.as_ref().is_some_and(|b| b.done) {
+            self.bench = None;
+        }
         if self.renderer.is_none() || self.window.is_none() {
             return;
         }
@@ -467,6 +502,7 @@ impl App {
             self.frame_menu(dt);
             return;
         }
+        self.vsync_do_menu(false);
         self.save_t += dt;
         if self.save_t >= AUTOSAVE_SECONDS {
             self.save_t = 0.0;
@@ -476,10 +512,17 @@ impl App {
         let game = self.game.as_mut().unwrap();
         self.controls.use_visible = game.base.use_label.is_some();
         self.controls.modal = game.screen_open.is_some();
+        self.controls.morto = game.death.is_some();
+        if let Some(m) = self.egui.data(|d| d.get_temp::<f32>(hud::meia_da_acao())) {
+            self.controls.use_meia = m;
+        }
+        self.controls.map_visible = game.equip.has(spacing_core::rules::EquipId::of("map"));
         // pausa aberta: o jogo para (como a pausa do jogo web); ao abrir, ela começa na página principal
         let paused = game.screen_open == Some(game::Screen::Menu);
         if paused && !self.pausado {
             self.menus = telas::Menus::default();
+            // o resultado do teste de desempenho fica na tela até a pausa abrir
+            self.relatorio.clear();
         }
         self.pausado = paused;
         self.sfx.set_paused(paused);
@@ -512,6 +555,7 @@ impl App {
             pos: game.player.pos,
             chunks: game.world.chunk_count(),
             show_stats: self.show_stats,
+            teste: self.prefs.teste,
             bench: match &self.bench {
                 _ if self.teste.is_some() => self.teste.iter().map(|t| t.rotulo()).collect(),
                 Some(b) if self.teste_efeitos && !b.done => vec![b.running_label(), "fique parado: o tempo do quadro é medido sem cada efeito".into()],
@@ -533,6 +577,7 @@ impl App {
         let (menus, prefs) = (&mut self.menus, &mut self.prefs);
         let nav = std::mem::take(&mut self.nav);
         let (fade, load_t) = (self.fade, self.load_t);
+        let onde = game.planet;
         let mut actions = Vec::new();
         let (mut pausa_acao, mut cfg_acao, mut ctrl_voltar) = (None, None, false);
         let out = self.egui.run_ui(raw, |ui| {
@@ -541,13 +586,13 @@ impl App {
             // a pausa e o que ela abre (configurações, controles) cobrem o jogo
             if paused {
                 match menus.pagina {
-                    telas::Pagina::Principal => pausa_acao = telas::pausa(ctx, menus, &nav, dt),
-                    telas::Pagina::Config => cfg_acao = telas::config(ctx, prefs, menus, &nav),
+                    telas::Pagina::Principal => pausa_acao = telas::pausa(ctx, onde, menus, &nav, dt),
+                    telas::Pagina::Config => cfg_acao = telas::config(ctx, prefs, menus, &nav, 1.0),
                     telas::Pagina::Controles => ctrl_voltar = telas::controles(ctx, &nav, toque),
                 }
             }
             if fade > 0.0 {
-                telas::carregando(ctx, load_t, fade);
+                telas::carregando(ctx, onde, load_t, fade);
             }
         });
         let prims = self.egui.tessellate(out.shapes, out.pixels_per_point);
@@ -632,6 +677,49 @@ impl App {
         }
     }
 
+    /// liga o vsync nos menus de fora do jogo e devolve o do jogador ao entrar
+    fn vsync_do_menu(&mut self, menu: bool) {
+        if self.vsync_menu == menu {
+            return;
+        }
+        self.vsync_menu = menu;
+        if let Some(r) = &mut self.renderer {
+            r.set_vsync(menu || self.vsync);
+        }
+    }
+
+    /// O mundo atrás do título: montado quando falta (ou quando o planeta muda) e mostrado aos poucos quando está inteiro.
+    fn cenario_anda(&mut self, dt: f64) {
+        if self.fase != Fase::Titulo {
+            return;
+        }
+        let onde = self.opts.planet;
+        if self.cenario.as_ref().is_none_or(|g| g.planet != onde) {
+            if !self.cen_pedido {
+                // o mundo antigo sai antes de o novo entrar; os chunks no desenho são de um só
+                self.cenario = None;
+                if let Some(r) = &mut self.renderer {
+                    r.clear_chunks();
+                    r.set_planet(planet(onde));
+                }
+                (self.cen_t, self.cen_luz) = (0.0, 0.0);
+                self.cen_pedido = true;
+                return;
+            }
+            self.cen_pedido = false;
+            self.cenario = Some(vitrine::monta(onde, threads()));
+        }
+        if let Some(g) = &mut self.cenario {
+            // um quadro longo (o que montou o mundo) não pode pular a entrada
+            let dt = dt.min(0.05);
+            vitrine::anda(g, dt);
+            self.cen_t += dt;
+            if g.chunks_left == 0 {
+                self.cen_luz = (self.cen_luz + dt as f32 / 1.6).min(1.0);
+            }
+        }
+    }
+
     /// Título (e as configurações dele) e carregamento: sem jogo rodando, só a tela.
     fn frame_menu(&mut self, dt: f64) {
         self.sfx.set_paused(false);
@@ -646,6 +734,9 @@ impl App {
             self.saved_at = None;
             self.save_t = 0.0;
         }
+        self.vsync_do_menu(true);
+        let onde = self.opts.planet;
+        self.cenario_anda(dt);
         let (Some(r), Some(window)) = (self.renderer.as_mut(), self.window.clone()) else { return };
         let size = r.size();
         let ppp = window.scale_factor() as f32;
@@ -655,7 +746,7 @@ impl App {
             ..Default::default()
         };
         let nav = std::mem::take(&mut self.nav);
-        let info = telas::TituloInfo { planeta: self.opts.planet, salvo: self.store.save_age(self.opts.planet) };
+        let info = telas::TituloInfo { planeta: self.opts.planet, salvo: self.store.save_age(onde), teste: self.prefs.teste, entrada: self.cen_luz };
         let carregando = self.fase == Fase::Carregando;
         let load_t = self.load_t;
         let (menus, prefs) = (&mut self.menus, &mut self.prefs);
@@ -663,9 +754,9 @@ impl App {
         let out = self.egui.run_ui(raw, |ui| {
             let ctx = ui.ctx();
             if carregando {
-                telas::carregando(ctx, load_t, 1.0);
+                telas::carregando(ctx, onde, load_t, 1.0);
             } else if menus.pagina == telas::Pagina::Config {
-                cfg_acao = telas::config(ctx, prefs, menus, &nav);
+                cfg_acao = telas::config(ctx, prefs, menus, &nav, info.entrada);
             } else {
                 titulo_acao = telas::titulo(ctx, &info, menus, &nav, dt);
             }
@@ -674,7 +765,12 @@ impl App {
         let ui = Ui { primitives: &prims, textures: &out.textures_delta, pixels_per_point: out.pixels_per_point };
         let aspect = size.0 as f64 / size.1.max(1) as f64;
         // carregando com o jogo já montado: o mundo anda (parado) e as malhas sobem, escondidos atrás da tela
-        let stats = match (&mut self.game, &self.models) {
+        let stats = match (self.game.as_mut().or(self.cenario.as_mut()), &self.models) {
+            (Some(g), Some(m)) if !carregando => {
+                g.sync(r);
+                let f = vitrine::quadro(g, m, self.cen_t, aspect);
+                r.render(&f, Some(ui))
+            }
             (Some(g), Some(m)) => {
                 g.update(0.0, &mut Controls::default());
                 g.sync(r);
@@ -897,10 +993,6 @@ pub fn run_desktop() {
     let mut opts = Options::default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let capture = args.iter().position(|a| a == "--captura").and_then(|i| args.get(i + 1).cloned());
-    if let Some(dir) = args.iter().position(|a| a == "--fonte").and_then(|i| args.get(i + 1)) {
-        fonte::run(dir);
-        return;
-    }
     if let Some(dir) = args.iter().position(|a| a == "--telas").and_then(|i| args.get(i + 1)) {
         telas::capturas(dir);
         return;

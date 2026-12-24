@@ -1,8 +1,8 @@
 # Spacing: instruções para o Claude (branch `snapshot`, o jogo nativo em Rust)
 
-> **⏸ PROJETO PAUSADO TEMPORARIAMENTE (2026-11-19).** O celular do dono está com a tela quebrada e não há como testar. **Não comece
-> etapa nova** até o dono avisar que voltou. Ao retomar: instalar o APK do GitHub Actions, rodar **Pausa → Teste de desempenho**,
-> conferir som e vibração, e então seguir com Windows, ícone e versão do M6.
+> **▶ Retomado em 2026-12-24.** O celular foi consertado e o dono já testou o jogo, o som incluído. Os documentos de antes dessa data são
+> **histórico**: ele trabalha de outra forma agora, então vale o pedido atual e o código, não o plano antigo. A interface foi refeita do
+> zero ([docs/design/INTERFACE_NATIVA.md](docs/design/INTERFACE_NATIVA.md)).
 
 **Sessão nova? Comece por [docs/ESTADO_ATUAL.md](docs/ESTADO_ATUAL.md)** (e, para usar o app, [docs/COMO-USAR-O-APP.md](docs/COMO-USAR-O-APP.md)) (onde o porte está, o que falta, decisões do dono).
 Depois leia o [plano do porte](docs/design/PORTE_RUST.md), o [README do nativo](native/README.md) e, para a interface,
@@ -56,8 +56,8 @@ O som usa o ALSA no Linux: instale `libasound2-dev` (`sudo apt-get install libas
 - `spacing-render`: wgpu 30 (HDR, MSAA 4x, sombra, bloom, render headless para PNG).
 - `spacing-audio`: som sintetizado (porte de `src/audio/` da `web`): contas posicionais, receitas dos sons, mixer, saída pela
   placa (cpal). Veja `docs/design/AUDIO_NATIVO.md`. O jogo só usa o `Sfx`; o mapa evento→som fica em `spacing-app/src/sons.rs`.
-- `spacing-app`: jogo, controles, HUD e telas em egui 0.37 (`lib.rs`, `game.rs`, `hud.rs`, `telas.rs`, `controls.rs`,
-  `prefs.rs`, `storage.rs`, `fontes.rs` com a Pixelify Sans, `sons.rs`).
+- `spacing-app`: jogo, controles, HUD e telas em egui 0.37 (`lib.rs`, `game.rs`, `hud.rs`, `telas.rs`, `estilo.rs`, `vitrine.rs`,
+  `controls.rs`, `prefs.rs`, `storage.rs`, `fontes.rs`, `sons.rs`).
 - Modelos 3D (`.glb` do Blender) em `native/assets/models/`; fonte em `native/assets/fonts/`.
 - Etapas: M0 a M4 feitas; do M5, título, configurações, pausa, controles e carregamento; do M6, o **som**
   a **vibração** e o **teste de desempenho** (2026-11-17); faltam Windows e acabamento. Detalhe em `docs/design/PORTE_RUST.md`. Próximas etapas só com o dono mandando.
