@@ -38,9 +38,15 @@ fn material_for(name: &str) -> Material {
         Material::Glow(lin("#070b1e", 1.0))
     } else if name.starts_with("lit") || name.starts_with("fx") {
         Material::Lit(1.7)
-    } else if name.starts_with("glass") {
-        // vidro da estufa (greenhouseModel.ts: Phong azulado, opacidade 0,34)
+    } else if name.starts_with("glow_windows") {
+        // janela apagada do módulo: escura, com um resto de luz de dentro
+        Material::Glow(lin("#0a1024", 1.0))
+    } else if name.starts_with("glass_tub") {
+        // o tubo do eletrolisador (Phong azulado do jogo web)
         Material::Glass { alpha: 0.34, color: Some(lin("#8fdcef", 1.0)) }
+    } else if name.starts_with("glass") {
+        // vidro claro: quase só o reflexo (o acabamento vem da malha)
+        Material::Glass { alpha: 0.13, color: None }
     } else if name.starts_with("glow") {
         Material::Glow(lin("#1b2a6a", 1.0))
     } else {

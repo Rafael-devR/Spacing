@@ -1,5 +1,10 @@
 # Modelos 3D feitos no Blender
 
+> **2026-12-25, a pedido do dono ("muito simples e mal feitos"):** base, módulo, bandeira, estufa e canteiros foram refeitos na branch do
+> jogo nativo, com scripts em `native/tools/models/` ([README](../../native/tools/models/README.md)). O desenho dos modelos ganhou
+> acabamento (fosco, pintura, metal, vidro) e superfície lisa, então as regras de "faces planas" e os tetos de triângulos abaixo só valem
+> para os modelos antigos.
+
 - **Status:** pedido pelo dono em 2026-11-12; prontos o módulo de pouso (piloto), a base por fora e por dentro, os móveis e
   as três estações (bancada, forno solar e eletrolisador) com animação feita no Blender. Decisão técnica em
   [ADR 0013](../adr/0013-modelos-do-blender-por-script.md).

@@ -120,13 +120,24 @@ pub struct Models {
 /// cor das luzes do módulo de pouso avariado (models.ts: vermelho; verde quando reparado)
 const LAMP_RED: [f32; 3] = [2.2, 0.25, 0.15];
 
+/// Os bytes de um modelo. No computador, `SPACING_MODELOS=<pasta>` lê o `.glb` dela no lugar do embutido (para trabalhar no
+/// Blender sem recompilar o jogo).
+pub(crate) fn glb(nome: &str, embutido: &'static [u8]) -> std::borrow::Cow<'static, [u8]> {
+    if cfg!(not(target_os = "android")) {
+        if let Some(b) = std::env::var_os("SPACING_MODELOS").and_then(|d| std::fs::read(std::path::Path::new(&d).join(nome)).ok()) {
+            return b.into();
+        }
+    }
+    embutido.into()
+}
+
 impl Models {
     pub fn load(r: &mut Renderer) -> Self {
         let astronaut = load_glb(ASTRONAUT_GLB).ok().and_then(|m| {
             let ids = r.upload_model(&m);
             Astronaut::new(&m, &ids)
         });
-        let lander = load_glb(LANDER_GLB).ok().map(|m| {
+        let lander = load_glb(&glb("lander.glb", LANDER_GLB)).ok().map(|m| {
             let ids = r.upload_model(&m);
             StaticModel::new(&m, &ids)
         });
@@ -176,7 +187,7 @@ pub struct Game {
     flash: f64,
     hit_stop: f64,
     slow_mo: (f64, f64),
-    draw_pos: [f64; 3],
+    pub draw_pos: [f64; 3],
     pub inv: Inventory,
     pub equip: Equipment,
     pub survival: Survival,

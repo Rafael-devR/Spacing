@@ -28,7 +28,7 @@ pub struct GreenhouseModels {
 impl GreenhouseModels {
     pub fn load(r: &mut Renderer) -> Self {
         let mut parts = Vec::new();
-        if let Ok(m) = load_glb(GREENHOUSE_GLB) {
+        if let Ok(m) = load_glb(&crate::game::glb("greenhouse.glb", GREENHOUSE_GLB)) {
             let ids = r.upload_model(&m);
             for p in PARTS {
                 if let (Some(lo), Some(hi)) = (NamedModel::subtree(&m, &ids, &format!("{p}_low")), NamedModel::subtree(&m, &ids, &format!("{p}_high"))) {
@@ -37,7 +37,7 @@ impl GreenhouseModels {
             }
         }
         let mut farm = Vec::new();
-        if let Ok(m) = load_glb(FARM_GLB) {
+        if let Ok(m) = load_glb(&crate::game::glb("farm.glb", FARM_GLB)) {
             let ids = r.upload_model(&m);
             for n in ["planter", "soil_dry", "soil_wet", "potato_0", "potato_1", "potato_2", "potato_3", "potato_4", "potato_dry"] {
                 if let Some(p) = NamedModel::subtree(&m, &ids, n) {
@@ -442,6 +442,17 @@ impl Game {
         self.greenhouse.place_site(x, z, fy);
         self.gh_structure_sync();
         true
+    }
+
+    /// Só para testes e capturas: entrega todas as peças, sem finalizar (a estufa fica crua).
+    pub fn test_deliver(&mut self) {
+        let mut ev = Events::new();
+        while let Some(i) = self.greenhouse.next_part() {
+            for &(item, n) in &rules().greenhouse.parts[i].cost {
+                self.inv.add(item, n, false, &mut ev);
+            }
+            self.site_use(SiteUse::Build);
+        }
     }
 
     /// Só para testes e capturas: entrega tudo, finaliza e planta canteiros com solo, água e batata.

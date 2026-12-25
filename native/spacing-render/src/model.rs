@@ -7,7 +7,11 @@ use glam::{Mat4, Quat, Vec3};
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ModelVertex {
     pub pos: [f32; 3],
+    /// rgb linear; o alfa é o acabamento (ver `model.wgsl`): 1 = fosco, 0,55 a 1 = pintura ou plástico (menor = mais liso),
+    /// 0 a 0,45 = metal (menor = mais polido)
     pub color: [f32; 4],
+    /// zero = facetado (a normal sai da derivada da posição)
+    pub normal: [f32; 3],
 }
 
 /// uma malha na CPU (antes de subir para a GPU)
@@ -130,8 +134,9 @@ pub fn load_glb(bytes: &[u8]) -> Result<ModelData, String> {
                 Some(c) => c.into_rgba_f32().collect(),
                 None => vec![[1.0; 4]; pos.len()],
             };
-            for (p, c) in pos.iter().zip(col.iter()) {
-                verts.push(ModelVertex { pos: *p, color: *c });
+            let nor: Vec<[f32; 3]> = r.read_normals().map_or_else(|| vec![[0.0; 3]; pos.len()], |n| n.collect());
+            for ((p, c), n) in pos.iter().zip(&col).zip(&nor) {
+                verts.push(ModelVertex { pos: *p, color: *c, normal: *n });
             }
             match r.read_indices() {
                 Some(i) => indices.extend(i.into_u32().map(|i| i + base)),

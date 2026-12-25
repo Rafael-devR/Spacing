@@ -198,7 +198,7 @@ fn part(out: &mut Vec<ModelVertex>, mut tris: Vec<Tri>, color: Vec3, at: (f32, f
         let f = 1.0 - vary / 2.0 + ((i * 7919) % 97) as f32 / 97.0 * vary;
         let c = color * f;
         for p in t {
-            out.push(ModelVertex { pos: p.to_array(), color: [c.x, c.y, c.z, 1.0] });
+            out.push(ModelVertex { pos: p.to_array(), color: [c.x, c.y, c.z, 1.0], normal: [0.0; 3] });
         }
     }
 }
@@ -319,7 +319,7 @@ pub fn item_shape(item: ItemId, props: &dyn Fn(&str) -> Option<Vec<ModelVertex>>
     if let Some(b) = d.block.or(d.icon_block) {
         return spacing_core::mesher::mesh_single(b)
             .into_iter()
-            .map(|v| ModelVertex { pos: [v.pos[0] - 0.5, v.pos[1] - 0.5, v.pos[2] - 0.5], color: [v.color[0], v.color[1], v.color[2], 1.0] })
+            .map(|v| ModelVertex { pos: [v.pos[0] - 0.5, v.pos[1] - 0.5, v.pos[2] - 0.5], color: [v.color[0], v.color[1], v.color[2], 1.0], normal: [0.0; 3] })
             .collect();
     }
     if let Some(m) = &d.model {
@@ -402,7 +402,7 @@ pub fn model_shape(m: &ModelData) -> Vec<ModelVertex> {
         let w = world[i];
         for &k in &mesh.indices {
             let v = mesh.verts[k as usize];
-            o.push(ModelVertex { pos: w.transform_point3(Vec3::from_array(v.pos)).to_array(), color: v.color });
+            o.push(ModelVertex { pos: w.transform_point3(Vec3::from_array(v.pos)).to_array(), color: [v.color[0], v.color[1], v.color[2], 1.0], normal: [0.0; 3] });
         }
     }
     o
@@ -452,7 +452,7 @@ mod tests {
         for e in EquipId::all() {
             assert!(!equip_shape(e).is_empty(), "{e:?}");
         }
-        assert!(closed_outward(&boxg(1.0, 2.0, 3.0).iter().flat_map(|t| t.iter().map(|p| ModelVertex { pos: p.to_array(), color: [1.0; 4] })).collect::<Vec<_>>()));
-        assert!(closed_outward(&cylinder(0.3, 0.5, 1.0, 7).iter().flat_map(|t| t.iter().map(|p| ModelVertex { pos: p.to_array(), color: [1.0; 4] })).collect::<Vec<_>>()));
+        assert!(closed_outward(&boxg(1.0, 2.0, 3.0).iter().flat_map(|t| t.iter().map(|p| ModelVertex { pos: p.to_array(), color: [1.0; 4], normal: [0.0; 3] })).collect::<Vec<_>>()));
+        assert!(closed_outward(&cylinder(0.3, 0.5, 1.0, 7).iter().flat_map(|t| t.iter().map(|p| ModelVertex { pos: p.to_array(), color: [1.0; 4], normal: [0.0; 3] })).collect::<Vec<_>>()));
     }
 }

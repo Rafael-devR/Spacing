@@ -266,10 +266,17 @@ pub(crate) fn shoot(r: &mut Renderer, models: &Models, egui: &egui::Context, c: 
     shoot_with(r, models, egui, game, path, pending, None, &draw)
 }
 
-/// Desenha o mundo do jogo e, por cima, o que `draw` pedir (o HUD do jogo ou uma tela de teste). Grava um PNG. `vitrine`: usa a
-/// câmera da tomada do título, neste tempo (s).
+/// uma câmera no lugar da do jogo
+pub(crate) type Camera<'c> = dyn for<'a> Fn(&'a mut Game, &Models, f64) -> spacing_render::Frame<'a> + 'c;
+
+/// só dá nome ao tipo: um fecho passado aqui vale para qualquer empréstimo do jogo
+pub(crate) fn camera<F: for<'a> Fn(&'a mut Game, &Models, f64) -> spacing_render::Frame<'a>>(f: F) -> F {
+    f
+}
+
+/// Desenha o mundo do jogo e, por cima, o que `draw` pedir (o HUD do jogo ou uma tela de teste). Grava um PNG.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context, game: &mut Game, path: &str, pending: Option<&mut egui::TexturesDelta>, vitrine: Option<f64>, draw: &dyn Fn(&egui::Context, &Game)) -> spacing_render::FrameStats {
+pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context, game: &mut Game, path: &str, pending: Option<&mut egui::TexturesDelta>, camera: Option<&Camera>, draw: &dyn Fn(&egui::Context, &Game)) -> spacing_render::FrameStats {
     let (w, h) = r.size();
     let (prims, textures, ppp) = {
         let raw = egui::RawInput {
@@ -290,8 +297,8 @@ pub(crate) fn shoot_with(r: &mut Renderer, models: &Models, egui: &egui::Context
         (egui.tessellate(out.shapes, out.pixels_per_point), out.textures_delta, out.pixels_per_point)
     };
     let aspecto = w as f64 / h as f64;
-    let frame = match vitrine {
-        Some(t) => crate::vitrine::quadro(game, models, t, aspecto),
+    let frame = match camera {
+        Some(c) => c(game, models, aspecto),
         None => game.frame(models, aspecto),
     };
     let stats = r.render(&frame, Some(Ui { primitives: &prims, textures: &textures, pixels_per_point: ppp })).unwrap_or_default();

@@ -42,7 +42,7 @@ fn cube_model() -> ModelData {
     let mut verts = Vec::new();
     for f in faces {
         for i in [0, 1, 2, 0, 2, 3] {
-            verts.push(ModelVertex { pos: c[f[i]], color: [1.0; 4] });
+            verts.push(ModelVertex { pos: c[f[i]], color: [1.0; 4], normal: [0.0; 3] });
         }
     }
     let n = verts.len() as u32;
@@ -60,8 +60,8 @@ impl BaseModels {
             let ids = r.upload_model(&m);
             NamedModel::new(&m, &ids)
         });
-        let shell = whole(HABITAT_GLB);
-        let interior = whole(INTERIOR_GLB);
+        let shell = whole(&crate::game::glb("habitat.glb", HABITAT_GLB));
+        let interior = whole(&crate::game::glb("habitat_interior.glb", INTERIOR_GLB));
         let mut furniture = Vec::new();
         if let Ok(m) = load_glb(FURNITURE_GLB) {
             let ids = r.upload_model(&m);

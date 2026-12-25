@@ -124,7 +124,7 @@ pub fn prop_shape(kind: &str) -> Option<Vec<model::ModelVertex>> {
                     .map(|i| {
                         let o = at + i * 24;
                         let f = |q: usize| f32::from_le_bytes([b[o + q], b[o + q + 1], b[o + q + 2], b[o + q + 3]]);
-                        model::ModelVertex { pos: [f(0), f(4), f(8)], color: [f(12), f(16), f(20), 1.0] }
+                        model::ModelVertex { pos: [f(0), f(4), f(8)], color: [f(12), f(16), f(20), 1.0], normal: [0.0; 3] }
                     })
                     .collect(),
             );
@@ -412,7 +412,7 @@ fn load_props(device: &wgpu::Device) -> Vec<(wgpu::Buffer, u32)> {
         for i in 0..n {
             let o = at + i * 24;
             let f = |k: usize| f32::from_le_bytes([b[o + k], b[o + k + 1], b[o + k + 2], b[o + k + 3]]);
-            verts.push(model::ModelVertex { pos: [f(0), f(4), f(8)], color: [f(12), f(16), f(20), 1.0] });
+            verts.push(model::ModelVertex { pos: [f(0), f(4), f(8)], color: [f(12), f(16), f(20), 1.0], normal: [0.0; 3] });
         }
         at += n * 24;
         let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("pedra"), contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
@@ -442,7 +442,7 @@ fn cube_verts() -> Vec<model::ModelVertex> {
     let mut v = Vec::new();
     for f in faces {
         for i in [0, 1, 2, 0, 2, 3] {
-            v.push(model::ModelVertex { pos: c[f[i]], color: [1.0; 4] });
+            v.push(model::ModelVertex { pos: c[f[i]], color: [1.0; 4], normal: [0.0; 3] });
         }
     }
     v
@@ -467,7 +467,7 @@ fn shard_verts() -> Vec<model::ModelVertex> {
             [p[0] * k, p[1] * k * 0.8, p[2] * k]
         })
         .collect();
-    tris.iter().flat_map(|t| t.iter().map(|&i| model::ModelVertex { pos: pts[i], color: [1.0; 4] })).collect()
+    tris.iter().flat_map(|t| t.iter().map(|&i| model::ModelVertex { pos: pts[i], color: [1.0; 4], normal: [0.0; 3] })).collect()
 }
 
 impl Renderer {
@@ -633,6 +633,8 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
         };
+        // os modelos também usam a normal (as pedras e os itens são facetados)
+        let model_n_vb = wgpu::VertexBufferLayout { attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x3], ..model_vb.clone() };
         let inst_vb = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<PropInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -663,14 +665,14 @@ impl Renderer {
         };
         let terrain_pipe = scene_pipe("terrain", &scene1, &terrain_sh, &[Some(terrain_vb.clone())], Some(wgpu::Face::Back), less);
         // modelos do Blender às vezes vêm com faces viradas: sem descarte de costas
-        let model_pipe = scene_pipe("model", &scene2, &model_sh, &[Some(model_vb.clone())], None, less);
+        let model_pipe = scene_pipe("model", &scene2, &model_sh, &[Some(model_n_vb.clone())], None, less);
         let prop_pipe = scene_pipe("prop", &scene1, &prop_sh, &[Some(model_vb.clone()), Some(inst_vb.clone())], None, less);
         let sky_pipe = scene_pipe("sky", &scene1, &sky_sh, &[], None, wgpu::CompareFunction::LessEqual);
         let glass_target = [Some(wgpu::ColorTargetState { format: HDR, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let glass_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("vidro"),
             layout: Some(&scene2),
-            vertex: wgpu::VertexState { module: &model_sh, entry_point: Some("vs"), buffers: &[Some(model_vb.clone())], compilation_options: Default::default() },
+            vertex: wgpu::VertexState { module: &model_sh, entry_point: Some("vs"), buffers: &[Some(model_n_vb.clone())], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState { module: &model_sh, entry_point: Some("fs"), targets: &glass_target, compilation_options: Default::default() }),
             primitive: Default::default(),
             depth_stencil: Some(depth_state(DEPTH, false, less)),
@@ -873,7 +875,7 @@ impl Renderer {
                         base / std::f32::consts::PI * (hemi + sun * n.dot(sun_dir).max(0.0))
                     };
                     let cp = vp * q.extend(1.0);
-                    verts.push(model::ModelVertex { pos: [cp.x / cp.w, cp.y / cp.w, cp.z / cp.w], color: [lit.x.min(1.0), lit.y.min(1.0), lit.z.min(1.0), 1.0] });
+                    verts.push(model::ModelVertex { pos: [cp.x / cp.w, cp.y / cp.w, cp.z / cp.w], color: [lit.x.min(1.0), lit.y.min(1.0), lit.z.min(1.0), 1.0], normal: [0.0; 3] });
                 }
             }
             // enquadra pelo que aparece na tela (um cubo de lado é mais largo que a caixa dele; a chaminé do forno, mais alta)

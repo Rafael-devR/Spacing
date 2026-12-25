@@ -556,7 +556,9 @@ pub fn capturas(dir: &str) {
     type Desenho<'a> = Box<dyn Fn(&egui::Context, &Game) + 'a>;
     let foto = |r: &mut Renderer, g: &mut Game, nome: &str, vitrine: Option<f64>, draw: Desenho| {
         let path = format!("{dir}/{nome}.png");
-        crate::capture::shoot_with(r, &models, &egui, g, &path, Some(&mut pendente.borrow_mut()), vitrine, draw.as_ref());
+        let tomada = crate::capture::camera(|g, m, a| crate::vitrine::quadro(g, m, vitrine.unwrap_or(0.0), a));
+        let camera: Option<&crate::capture::Camera> = if vitrine.is_some() { Some(&tomada) } else { None };
+        crate::capture::shoot_with(r, &models, &egui, g, &path, Some(&mut pendente.borrow_mut()), camera, draw.as_ref());
         println!("{path}");
     };
 

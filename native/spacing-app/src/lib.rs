@@ -16,6 +16,8 @@ pub mod hud;
 pub mod icons;
 pub mod items_screen;
 pub mod map;
+#[cfg(not(target_os = "android"))]
+pub mod modelos;
 pub mod prefs;
 #[cfg(not(target_os = "android"))]
 pub mod roteiro;
@@ -1011,6 +1013,10 @@ pub fn run_desktop() {
         } else if let Ok(s) = a.parse() {
             opts.seed = Some(s);
         }
+    }
+    if let Some(dir) = args.iter().position(|a| a == "--modelos").and_then(|i| args.get(i + 1)) {
+        modelos::run(dir, opts.planet);
+        return;
     }
     if let Some(dir) = capture {
         capture::run(&dir, opts);

@@ -44,6 +44,7 @@ branch `web`**.
 | `spacing --telas <pasta>`                      | Capturas de cada tela de menu (1688×780)           |
 | `spacing --captura <pasta> [lua\|marte] [semente]` | Captura do mundo sem janela                    |
 | `spacing --roteiro <pasta>`                    | Jogo jogado por script (70 etapas)                 |
+| `spacing --modelos <pasta> [marte]`             | Fotos de perto dos modelos 3D, com a luz do jogo   |
 | `spacing --som <pasta>`                        | Grava um `.wav` de cada som e de cenas, e mede o volume |
 
 O som usa o ALSA no Linux: instale `libasound2-dev` (`sudo apt-get install libasound2-dev`) para compilar no computador. Sem GPU aqui: para capturar, aponte `VK_ICD_FILENAMES` para o SwiftShader do Chromium do Playwright
@@ -74,8 +75,8 @@ mkdir -p native && npm run golden        # grava native/assets e native/golden
 cp -r native/assets native/golden <snapshot>/native/ ; cd <snapshot>/native && cargo test -p spacing-core --release
 ```
 
-Os modelos `.glb` são gerados no Blender por `tools/models/` **na branch `web`**; para mudar um, gere lá e copie para
-`native/assets/models/`.
+Os modelos da base, do módulo com a bandeira, da estufa e dos canteiros são gerados aqui, por script do Blender, em
+[native/tools/models/](native/tools/models/README.md). Os outros ainda vêm de `tools/models/` da branch `web`.
 
 ## Salvamento
 
